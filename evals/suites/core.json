@@ -1,0 +1,18 @@
+{
+  "name": "core",
+  "description": "Tool-loop smoke tests. Phrased so they pass on every backend, including offline mode (CI).",
+  "cases": [
+    {"id": "arithmetic-via-code", "prompt": "calculate 12345 * 6789",
+     "checks": [{"type": "contains", "value": "83810205"}, {"type": "tool_called", "value": "run_python"}]},
+    {"id": "memory-write", "prompt": "remember that the eval sentinel color is ultramarine-42",
+     "checks": [{"type": "tool_called", "value": "memory_save"}, {"type": "memory_contains", "value": "ultramarine-42"}]},
+    {"id": "memory-read", "prompt": "what do you remember about the eval sentinel color",
+     "checks": [{"type": "contains", "value": "ultramarine-42"}]},
+    {"id": "visualize", "prompt": "chart 4 8 15 16 23 42",
+     "checks": [{"type": "tool_called", "value": "show_visual"}, {"type": "no_tool_errors"}]},
+    {"id": "workspace", "prompt": "list files", "setup_files": {"eval/hello.txt": "hello"},
+     "checks": [{"type": "tool_called", "value": "list_files"}, {"type": "contains", "value": "hello.txt"}]},
+    {"id": "browser", "prompt": "open data:text/html,<title>SEEK-eval</title><h1>SEEK eval page</h1>",
+     "checks": [{"type": "tool_called", "value": "browser_open"}, {"type": "no_tool_errors"}]}
+  ]
+}

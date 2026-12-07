@@ -1,0 +1,35 @@
+# Roadmap: next concrete steps
+
+Ordered by value per effort.
+
+## Capability
+1. **Run the `agentic` eval suite with Claude** and tune `agent/prompts.py` and the tool descriptions
+   against it. Add 20–30 cases drawn from your own real tasks.
+2. **Anthropic computer-use toolset** for desktops. Claude is trained on that tool shape, so
+   click accuracy should improve over SEEK's generic click/type tools. Keep the generic tools for
+   other backends.
+3. **Conversation compaction** for very long tasks: summarize old turns into a new thread while
+   keeping the full history in SQLite.
+4. **MCP client support:** load any Model Context Protocol server as a tool source (GitHub,
+   Slack, databases) alongside plugins.
+5. **Vector memory:** add an embedding retriever next to FTS5 (`memory.py` has a single search entry
+   point), plus automatic end-of-task memory consolidation ("what did I learn?").
+6. **Scheduled and background tasks** (cron-style) with a notification when they finish.
+
+## Machines
+7. **Windows and macOS desktops:** a small signed SEEK node agent (screenshot + input over an SSH
+   tunnel or mTLS websocket), or a VNC/RDP client bridge.
+8. **Container sandbox for `run_python`/`run_shell`** (Docker or gVisor) with a network policy, so
+   `auto` approval becomes safe for code.
+9. **Per-domain approval rules** (for example "never ask on docs.python.org, always ask on bank.com")
+   and spending limits for purchase flows.
+
+## Interface
+10. **Server-side speech:** Whisper or another STT model for Firefox support, a wake word, and
+    neural TTS with real audio-level reactivity for the core.
+11. **Screen recording** of each task (screenshots to video) for review, and a replay timeline.
+12. **Mobile layout and a PWA** for approvals on your phone.
+
+## Intelligence you own
+13. Follow [TRAINING.md](TRAINING.md): Ollama data collection, then SFT, then evals, then GRPO on
+    verifiable tasks.

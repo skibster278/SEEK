@@ -1,0 +1,8 @@
+# Serve a fine-tuned SEEK model with Ollama, then select backend "ollama" + model "seek-1" in Settings.
+#   ollama create seek-1 -f training/Modelfile.example
+# Point FROM at the base model you fine-tuned (it must be the same base and size) and ADAPTER at
+# your LoRA adapter directory (safetensors). Or FROM a merged GGUF file and drop ADAPTER.
+FROM qwen3:8b
+ADAPTER ./training/out/seek-lora
+PARAMETER temperature 0.6
+PARAMETER num_ctx 32768

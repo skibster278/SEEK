@@ -1,0 +1,128 @@
+"""Web research tools that work with any model backend.
+
+With the Anthropic backend SEEK also exposes Anthropic's server-side web_search/web_fetch;
+these local tools are the portable versions (and what local models use).
+"""
+from __future__ import annotations
+
+import html
+import os
+import re
+from urllib.parse import parse_qs, unquote, urlparse
+
+import httpx2 as httpx
+
+from ..config import settings
+from .base import ToolContext, ToolResult, tool
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36 SEEK/0.1"
+
+
+def html_to_text(raw: str) -> tuple[str, str]:
+    """Very small readability-style extraction: returns (title, text)."""
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+    title = html.unescape(title_m.group(1).strip()) if title_m else ""
+    raw = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header|form|iframe)[^>]*>.*?</\1>", " ", raw)
+    raw = re.sub(r"(?i)<br\s*/?>|</(p|div|li|h[1-6]|tr|section|article)>", "\n", raw)
+    raw = re.sub(r"(?i)<li[^>]*>", "\n• ", raw)
+    raw = re.sub(r"(?i)<h([1-6])[^>]*>", lambda m: "\n" + "#" * int(m.group(1)) + " ", raw)
+    text = re.sub(r"<[^>]+>", " ", raw)
+    text = html.unescape(text)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r"\n\s*\n\s*", "\n\n", text)
+    return title, text.strip()
+
+
+async def _ddg(query: str, n: int) -> list[dict]:
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA}, follow_redirects=True) as c:
+        r = await c.post("https://html.duckduckgo.com/html/", data={"q": query})
+        r.raise_for_status()
+    results = []
+    for m in re.finditer(
+        r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?(?:class="result__snippet"[^>]*>(.*?)</a>)?',
+        r.text, re.S,
+    ):
+        href, title, snippet = m.group(1), m.group(2), m.group(3) or ""
+        if "uddg=" in href:
+            href = unquote(parse_qs(urlparse(href).query).get("uddg", [href])[0])
+        if "duckduckgo.com/y.js" in href:  # ads
+            continue
+        results.append({
+            "title": html.unescape(re.sub("<[^>]+>", "", title)).strip(),
+            "url": href,
+            "snippet": html.unescape(re.sub("<[^>]+>", "", snippet)).strip(),
+        })
+        if len(results) >= n:
+            break
+    return results
+
+
+async def _brave(query: str, n: int) -> list[dict]:
+    key = os.environ.get("BRAVE_API_KEY")
+    if not key:
+        raise RuntimeError("BRAVE_API_KEY is not set")
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get("https://api.search.brave.com/res/v1/web/search", params={"q": query, "count": n},
+                        headers={"X-Subscription-Token": key, "Accept": "application/json"})
+        r.raise_for_status()
+    return [{"title": x.get("title", ""), "url": x.get("url", ""), "snippet": re.sub("<[^>]+>", "", x.get("description", ""))}
+            for x in r.json().get("web", {}).get("results", [])[:n]]
+
+
+@tool(
+    "search_web",
+    "Search the web. Returns titles, URLs and snippets. Follow up with fetch_url to read sources; "
+    "prefer primary sources and cross-check important claims across more than one.",
+    {"properties": {"query": {"type": "string"}, "count": {"type": "integer"}}, "required": ["query"]},
+    category="web",
+    summarize=lambda a: f"search: {a.get('query', '')}",
+)
+async def search_web(ctx: ToolContext, query: str, count: int = 8) -> ToolResult:
+    provider = settings.get("search.provider", "duckduckgo")
+    try:
+        results = await (_brave(query, count) if provider == "brave" else _ddg(query, count))
+    except Exception as e:
+        return ToolResult(f"Search failed ({provider}): {e}. Try rephrasing, or fetch_url a known source directly.",
+                          is_error=True)
+    if not results:
+        return ToolResult("No results. Try different keywords.")
+    return ToolResult("\n\n".join(f"[{i+1}] {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(results)))
+
+
+@tool(
+    "fetch_url",
+    "Fetch a web page or text/JSON resource and return its readable text. Use offset to page through long documents.",
+    {
+        "properties": {
+            "url": {"type": "string"},
+            "offset": {"type": "integer", "description": "Character offset to start from (default 0)."},
+            "max_chars": {"type": "integer", "description": "Default 12000."},
+        },
+        "required": ["url"],
+    },
+    category="web",
+    summarize=lambda a: f"fetch: {a.get('url', '')}",
+)
+async def fetch_url(ctx: ToolContext, url: str, offset: int = 0, max_chars: int = 12000) -> ToolResult:
+    if not re.match(r"^https?://", url):
+        return ToolResult("Only http(s) URLs are supported.", is_error=True)
+    try:
+        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": UA}, follow_redirects=True) as c:
+            r = await c.get(url)
+    except Exception as e:
+        return ToolResult(f"Fetch failed: {e}", is_error=True)
+    ctype = r.headers.get("content-type", "")
+    if r.status_code >= 400:
+        return ToolResult(f"HTTP {r.status_code} for {url}", is_error=True)
+    if "html" in ctype:
+        title, text = html_to_text(r.text)
+    elif any(t in ctype for t in ("json", "text", "xml", "csv", "javascript")):
+        title, text = "", r.text
+    else:
+        return ToolResult(f"{url} is {ctype or 'binary'} ({len(r.content)} bytes); not readable as text. "
+                          "Download it with run_python if you need to process it.")
+    chunk = text[offset: offset + max_chars]
+    more = len(text) - (offset + len(chunk))
+    header = f"URL: {r.url}\nTitle: {title}\nLength: {len(text)} chars\n\n" if title or offset == 0 else ""
+    tail = f"\n\n[... {more} more chars; call again with offset={offset + len(chunk)}]" if more > 0 else ""
+    return ToolResult(header + chunk + tail)
