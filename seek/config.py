@@ -35,6 +35,12 @@ DEFAULTS: dict[str, Any] = {
         "host": "http://127.0.0.1:11434",
         "model": "qwen3:8b",
     },
+    "groq": {
+        # Free, no-card reasoning backend (Groq's free tier, or any OpenAI-compatible endpoint
+        # pointed at via base_url). The API key itself comes from GROQ_API_KEY, never here.
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+    },
     "agent": {
         "max_steps": 40,  # model turns per user message before SEEK stops and reports
         "max_parallel_tasks": 4,

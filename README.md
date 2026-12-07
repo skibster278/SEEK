@@ -7,8 +7,9 @@ verifies its results, and lets you interrupt or steer at any moment.
 
 **Honest framing:** SEEK's agent loop, memory, tools, machine control, UI and evals are SEEK's
 own code (this repository). The *reasoning* comes from a pluggable language-model backend:
-Claude through the Anthropic API by default, or open-weight models you run locally through
-Ollama, including models you fine-tune yourself. The UI always shows which backend is reasoning.
+Claude through the Anthropic API by default, a free cloud option through Groq (no credit card),
+or open-weight models you run locally through Ollama, including models you fine-tune yourself.
+The UI always shows which backend is reasoning.
 SEEK is not a new foundation model; [docs/TRAINING.md](docs/TRAINING.md) explains what it would take to
 give it independent weights and lays out a practical path.
 
@@ -30,6 +31,7 @@ This creates `.venv`, installs dependencies and Chromium (first run only), start
 | Backend | Setup | Notes |
 |---|---|---|
 | Claude (default) | `ant auth login`, or `export ANTHROPIC_API_KEY=...`, before starting | Best results. Model, effort and options in Settings. |
+| Groq (free) | Free key at [console.groq.com](https://console.groq.com), no card needed: `export GROQ_API_KEY=...`, choose **Groq** in Settings | Real cloud reasoning (currently `openai/gpt-oss-120b`) at no cost, rate-limited. Any other OpenAI-compatible endpoint works too via `groq.base_url`. |
 | Local model | Install [Ollama](https://ollama.com), `ollama pull qwen3:8b`, choose **Ollama** in Settings | Runs fully on your machine; capability depends on the model. |
 | Offline | `./seek.sh --backend offline` | No model: routes simple commands to tools. For demos and tests. |
 
