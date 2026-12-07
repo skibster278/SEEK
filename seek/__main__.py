@@ -4,6 +4,7 @@
   python -m seek serve --port N  same, on another port (--host 0.0.0.0 to expose; read docs first)
   python -m seek eval [suite]    run an evaluation suite against the active backend
   python -m seek export [file]   export rated task trajectories as JSONL (training data)
+  python -m seek practice        self-practice on auto-graded tasks; verified wins become training data
   python -m seek doctor          check backends, browser and desktop prerequisites
   python -m seek token           print the access token
 """
@@ -30,6 +31,14 @@ def main() -> None:
     x = sub.add_parser("export")
     x.add_argument("out", nargs="?", default="seek-trajectories.jsonl")
     x.add_argument("--min-rating", type=int, default=0)
+    pr = sub.add_parser("practice", help="generate auto-graded tasks; keep verified successes as training data")
+    pr.add_argument("-n", type=int, default=20, help="tasks per round")
+    pr.add_argument("--samples", type=int, default=1, help="attempts per task")
+    pr.add_argument("--families", help="comma-separated: " + "arithmetic,csv_analysis,log_search,write_code,fix_bug")
+    pr.add_argument("--backend")
+    pr.add_argument("--seed", type=int)
+    pr.add_argument("--keep-failures", action="store_true", help="keep failed attempts rated 👎 instead of deleting them")
+    pr.add_argument("--forever", action="store_true", help="keep practicing in rounds until Ctrl+C")
     sub.add_parser("doctor")
     sub.add_parser("token")
     args = ap.parse_args()
@@ -72,6 +81,20 @@ def main() -> None:
         with open(args.out, "w") as f:
             f.write(data)
         print(f"Wrote {data.count(chr(10))} trajectories to {args.out}")
+    elif cmd == "practice":
+        from .learning.practice import practice, run_forever
+
+        kw = dict(n=args.n, samples=args.samples, backend_name=args.backend, seed=args.seed,
+                  families=args.families.split(",") if args.families else None, keep_failures=args.keep_failures)
+        if args.forever:
+            run_forever(**kw)
+        else:
+            res = asyncio.run(practice(**kw))
+            print(f"\n{res['passed']}/{res['attempts']} verified successes on {res['backend']}:{res['model']}")
+            for fam, st in res["families"].items():
+                print(f"  {fam:13} {st}")
+            if res["passed"]:
+                print("\nNext: python -m seek export data/export.jsonl --min-rating 1  (see docs/TRAINING.md)")
     elif cmd == "doctor":
         from .models import describe_backends
 

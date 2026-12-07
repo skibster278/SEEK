@@ -31,5 +31,8 @@ Ordered by value per effort.
 12. **Mobile layout and a PWA** for approvals on your phone.
 
 ## Intelligence you own
-13. Follow [TRAINING.md](TRAINING.md): Ollama data collection, then SFT, then evals, then GRPO on
-    verifiable tasks.
+13. Run the free loop in [TRAINING.md](TRAINING.md): practice, then fine-tune, then compare, then repeat.
+14. Add practice families that mirror your real work (web research with known answers, browser
+    form-filling on local test sites, multi-file refactors with test suites).
+15. Automate training on Kaggle through its API (`kaggle kernels push`), so the loop runs unattended.
+16. DPO from passing and failing attempt pairs, then GRPO with the practice checks as rewards.

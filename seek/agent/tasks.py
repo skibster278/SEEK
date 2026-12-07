@@ -40,7 +40,9 @@ class TaskManager:
         return task_row(tid)
 
     def list(self) -> list[dict]:
-        rows = get_db().query("SELECT * FROM tasks ORDER BY updated DESC LIMIT 200")
+        rows = get_db().query(  # eval and practice runs are machine-generated: keep them out of the UI list
+            "SELECT * FROM tasks WHERE title NOT LIKE '[eval]%' AND title NOT LIKE '[practice]%' "
+            "ORDER BY updated DESC LIMIT 200")
         for t in rows:
             t["plan"] = json.loads(t["plan"] or "[]")
             t["usage"] = json.loads(t["usage"] or "{}")

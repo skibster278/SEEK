@@ -10,6 +10,9 @@ Check types:
   no_tool_errors                       - every tool call succeeded
   file_exists / file_contains          - workspace files (value: path or [path, text])
   memory_contains                      - long-term memory has an entry containing text
+  number                               - the answer contains this number (value, or [value, tolerance]);
+                                         thousands separators are ignored
+  py_check                             - Python code run in the workspace exits 0 (tests SEEK's files)
   max_turns                            - finished within N model turns
   judge                                - an LLM grader applies a rubric (skipped on offline)
 """
@@ -17,7 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -55,7 +62,35 @@ async def _judge(backend, rubric: str, prompt: str, answer: str) -> tuple[bool, 
     return verdict.strip().upper().startswith("PASS"), verdict.strip()[:300]
 
 
-async def run_case(case: dict, backend_name: str | None) -> dict:
+_NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+
+
+def _has_number(answer: str, value, tol: float = 1e-6) -> bool:
+    target = float(value)
+    for tok in _NUM.findall(answer):
+        try:
+            if abs(float(tok.replace(",", "")) - target) <= max(tol, 1e-9):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _py_check(code: str, timeout: int = 60) -> tuple[bool, str]:
+    # A private bytecode cache: a stale .pyc from an earlier import of the file under test (same
+    # size, same mtime second) would otherwise grade the old code.
+    with tempfile.TemporaryDirectory() as cache:
+        env = {**os.environ, "PYTHONPYCACHEPREFIX": cache}
+        try:
+            r = subprocess.run([sys.executable, "-c", code], cwd=WORKSPACE_DIR, capture_output=True, text=True,
+                               timeout=timeout, env=env)
+        except subprocess.TimeoutExpired:
+            return False, "check timed out"
+    err = (r.stderr.strip().splitlines() or [""])[-1]
+    return r.returncode == 0, err[:300]
+
+
+async def run_case(case: dict, backend_name: str | None, title_prefix: str = "[eval]") -> dict:
     backend = get_backend(backend_name)
     if case.get("requires") == "llm" and backend.name == "offline":
         return {"id": case["id"], "skipped": True, "reason": "needs a language model backend"}
@@ -65,7 +100,7 @@ async def run_case(case: dict, backend_name: str | None) -> dict:
         p.write_text(content)
     for rel in case.get("cleanup_files", []):
         (WORKSPACE_DIR / rel).unlink(missing_ok=True)
-    task = tasks.create(f"[eval] {case['id']}")
+    task = tasks.create(f"{title_prefix} {case['id']}")
     tid = task["id"]
     approvals.task_grants[tid] = {t.name for t in registry.all()}  # evals run unattended
     agent = Agent(tid, backend)
@@ -100,6 +135,11 @@ async def run_case(case: dict, backend_name: str | None) -> dict:
             ok = p.exists() and val[1].lower() in p.read_text(errors="replace").lower()
         elif typ == "memory_contains":
             ok = any(str(val).lower() in m["content"].lower() for m in memory.list())
+        elif typ == "number":
+            v, tol = (val if isinstance(val, list) else [val, 1e-6])
+            ok = _has_number(answer, v, float(tol))
+        elif typ == "py_check":
+            ok, note = await asyncio.to_thread(_py_check, val)
         elif typ == "max_turns":
             ok = turns <= int(val)
         elif typ == "judge":
@@ -112,7 +152,7 @@ async def run_case(case: dict, backend_name: str | None) -> dict:
     if not case.get("keep_task"):
         await tasks.delete(tid)
     return {
-        "id": case["id"], "passed": error is None and all(r["ok"] for r in results), "checks": results,
+        "id": case["id"], "task_id": None if not case.get("keep_task") else tid, "passed": error is None and all(r["ok"] for r in results), "checks": results,
         "answer": answer[:2000], "tools": names, "tool_errors": tool_errors, "turns": turns,
         "seconds": round(time.time() - t0, 1), "error": error,
     }

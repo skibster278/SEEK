@@ -36,7 +36,8 @@ async def _run(ctx: ToolContext, argv: list[str], timeout: int, stdin: bytes | N
     proc = await asyncio.create_subprocess_exec(
         *argv, cwd=str(WORKSPACE_DIR), stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "PYTHONUNBUFFERED": "1", "MPLBACKEND": "Agg"},
+        env={**os.environ, "PYTHONUNBUFFERED": "1", "MPLBACKEND": "Agg",
+             "PYTHONDONTWRITEBYTECODE": "1"},  # stale .pyc files could mask same-second edits
         start_new_session=True,
     )
     try:

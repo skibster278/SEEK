@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 
 from ..agent.loop import load_history
-from ..agent.prompts import SYSTEM_PROMPT
+from ..agent.prompts import build_system_prompt
 from ..db import get_db
 from ..models.ollama_backend import to_ollama
 from ..tools import registry
@@ -40,13 +40,14 @@ def _strip_images(blocks):
 
 def export_jsonl(min_rating: int = 0) -> str:
     tools = [t.spec() for t in registry.all()]
+    system = build_system_prompt()
     lines = []
     for t in get_db().query("SELECT * FROM tasks WHERE rating >= ? AND title NOT LIKE '[eval]%' ORDER BY created", (min_rating,)):
         hist = load_history(t["id"])
         if not hist:
             continue
         msgs = [{"role": m["role"], "content": _strip_images(m["content"])} for m in hist]
-        chat = to_ollama(SYSTEM_PROMPT, msgs)
+        chat = to_ollama(system, msgs)
         for c in chat:
             c.pop("images", None)
         lines.append(json.dumps({

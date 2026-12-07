@@ -234,7 +234,7 @@ function renderUsage() {
 
 // ---------------------------------------------------------------- tasks
 function renderTasks() {
-  const all = [...S.tasks.values()].filter((t) => !t.title.startsWith('[eval]')).sort((a, b) => b.updated - a.updated);
+  const all = [...S.tasks.values()].filter((t) => !/^\[(eval|practice)\]/.test(t.title)).sort((a, b) => b.updated - a.updated);
   const roots = all.filter((t) => !t.parent_id || !S.tasks.has(t.parent_id));
   const html = [];
   const row = (t, child) => html.push(`<div class="task ${child ? 'child' : ''} ${t.id === S.current ? 'active' : ''}" data-id="${t.id}"><span class="sdot ${t.status}"></span><span class="t" title="${esc(t.title)}">${esc(t.title)}</span><button class="x" data-del="${t.id}" title="Delete">✕</button></div>`);
@@ -537,6 +537,10 @@ function renderSettings() {
   const s = S.settings;
   const voices = (voice.voices || []).filter((v) => v.lang?.startsWith('en'));
   $('#settings').innerHTML = `
+  <div class="card"><h4>OWNER</h4>
+    <div class="dim small-note" style="padding:0 0 6px">SEEK works for you. Your standing instructions go into its system prompt word for word, on every backend, and into exported training data.</div>
+    <div class="row"><label>your name</label><input data-s="owner.name" value="${esc(s.owner?.name || '')}" placeholder="how SEEK addresses you"></div>
+    <textarea data-s="owner.instructions" rows="5" style="width:100%;margin-top:6px" placeholder="Standing orders, e.g. tone, priorities, things SEEK should always or never do">${esc(s.owner?.instructions || '')}</textarea></div>
   <div class="card"><h4>REASONING BACKEND</h4>
     <div class="dim small-note" style="padding:0 0 6px">SEEK's orchestration, memory, tools and UI are its own code. The backend is the language model it reasons with. Switch any time; tasks keep their history.</div>
     ${S.backends.map((b) => `<div class="row"><label class="toggle"><input type="radio" name="backend" value="${b.name}" ${s.backend === b.name ? 'checked' : ''}> ${esc(b.label)}</label><span class="${b.available ? '' : 'dim'}">${b.available ? '● ready' : '○ ' + esc(b.status)}</span></div>`).join('')}
@@ -594,7 +598,7 @@ async function boot() {
   applySettings(); renderTasks(); renderScreenSelect(); renderMachines(); renderTools(); updateCoreState();
   (st.approvals || []).forEach(showApproval);
   connect();
-  const active = st.tasks.find((t) => !t.title.startsWith('[eval]') && !t.parent_id);
+  const active = st.tasks.find((t) => !/^\[(eval|practice)\]/.test(t.title) && !t.parent_id);
   if (active && Date.now() / 1000 - active.updated < 3600) selectTask(active.id);
   if (!st.backends.find((b) => b.active)?.available) toast(`${st.backends.find((b) => b.active)?.status || 'Backend unavailable'} — open Settings to choose a backend.`, 'warn', 9000);
 }

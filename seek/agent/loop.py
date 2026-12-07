@@ -15,7 +15,7 @@ from ..tools import ToolContext, ToolResult, registry
 from ..tools.base import coerce, validate
 from ..vault import vault
 from .approvals import approvals
-from .prompts import SUBTASK_PREFIX, SYSTEM_PROMPT, context_block
+from .prompts import SUBTASK_PREFIX, build_system_prompt, context_block
 
 INTERRUPTED = "Interrupted by the user before this action completed."
 
@@ -158,7 +158,7 @@ class Agent:
         delay = 2.0
         for attempt in range(4):
             try:
-                return await self.backend.turn(SYSTEM_PROMPT, self.history, tools, Sink(self.task_id), self.cancel_event)
+                return await self.backend.turn(build_system_prompt(), self.history, tools, Sink(self.task_id), self.cancel_event)
             except BackendError as e:
                 if not e.retryable or attempt == 3:
                     raise

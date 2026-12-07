@@ -38,6 +38,7 @@ Other commands:
 ```bash
 python -m seek doctor               # check backends, browser and desktop prerequisites
 python -m seek eval core            # run an evaluation suite (also: agentic)
+python -m seek practice -n 50       # self-practice on auto-graded tasks; verified wins become training data
 python -m seek export out.jsonl     # export rated trajectories as training data
 python -m seek token                # print the access token
 python -m pytest -q                 # run the test suite
@@ -87,6 +88,12 @@ Everything below is implemented and covered by the automated tests, except where
   post-processing, auto-downgrades on slow GPUs and pauses in background tabs.
 - **Extensibility:** drop a `.py` file with an `@tool` function into `plugins/` and click Reload. New
   model backends are a single class. Tools can be enabled or disabled live.
+- **Owner control:** set your name and standing instructions in Settings → Owner. They go into SEEK's
+  system prompt word for word on every backend, and into exported training data.
+- **Self-practice:** `seek practice` generates unlimited auto-graded tasks (data analysis, log search,
+  coding against hidden tests, bug fixing) and keeps only verified successes as training data.
+  `training/SEEK_finetune.ipynb` fine-tunes your own model on that data on a free Colab or Kaggle GPU
+  ([docs/TRAINING.md](docs/TRAINING.md)).
 - **Evaluation and learning:** JSON eval suites with programmatic checks and LLM-judge rubrics, results
   stored and browsable in the UI, 👍/👎 ratings on tasks, and export of rated trajectories in a
   fine-tuning-ready format.

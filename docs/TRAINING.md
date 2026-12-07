@@ -35,64 +35,92 @@ Training compute is about `6 × parameters × tokens` FLOPs.
 So the practical way to give SEEK intelligence you own is **path A, then RL on your own
 tasks**. Revisit B once you have proprietary data that no open model has seen.
 
-## Path A, step by step
+## Path A for $0: the improvement loop
 
-### 1. Collect trajectories (built in)
-Use SEEK for real work. Rate tasks 👍/👎 in the transcript. Every task already records the full
-loop: context, reasoning-visible text, tool calls, tool results and the final answer.
+Everything below runs on free resources: your own PC for data, and a free cloud GPU for training.
 
-**Data provenance matters.** Each exported trajectory records which backend produced it.
-Commercial providers' terms, Anthropic's included, restrict using model outputs to develop
-competing models. Read the current terms before training on Claude-generated trajectories, and
-assume you may not. Clean sources are:
-- trajectories produced by an **open-weight model** whose license permits it (run SEEK on the
-  Ollama backend for data collection),
-- demonstrations **you** write or substantially edit,
-- **verifiable synthetic tasks**, where an eval check grades the outcome (step 4),
-- public datasets whose licenses allow training.
+```
+ practice (your PC, Ollama) ─► export ─► prepare ─► fine-tune (free Colab/Kaggle GPU) ─► install in Ollama ─┐
+        ▲                                                                                                │
+        └──────────────────────────── SEEK practices with the new model ◄────────────────────────────────┘
+```
+
+### 1. Practice: free, verified training data
+```bash
+ollama pull qwen3:4b                          # the base model you will improve (Apache-2.0)
+python -m seek practice --backend ollama -n 200 --samples 2
+```
+`seek practice` generates fresh tasks whose result a program can check: arithmetic, CSV
+analysis, log searching, writing functions that must pass hidden tests, and fixing bugs so a test
+passes. SEEK attempts each one with its full agent loop and tools. Each attempt is graded
+automatically, and **only verified successes are kept**, rated 👍. `--forever` keeps practicing in rounds
+until you press Ctrl+C. Pass rates per family appear in the Evals panel under the suite "practice".
+
+This is rejection-sampling fine-tuning (also called STaR): the model learns from its own best
+verified attempts. Two consequences follow:
+- It can only learn tasks it **sometimes** gets right. Use `--samples 4` on hard families so rare
+  successes are found.
+- What it gets better at is what it practices. Add task families that mirror your real work in
+  `seek/learning/practice.py` (a family is one function that returns a task plus checks); those teach
+  the most. Your own 👍-rated real tasks are added to the data automatically.
+
+Practice runs with no human present, so every tool is pre-approved for those tasks, which includes
+running the Python the model writes. Run it on a machine or VM you are comfortable with.
+
+**Data provenance:** trajectories produced by Claude may not be usable for training a competing
+model under Anthropic's terms. Collect training data on the Ollama backend and pass
+`--exclude-source Claude` when preparing (below). Practice data from an Apache-2.0 model is yours to
+train on.
 
 ### 2. Export and prepare
 ```bash
 python -m seek export data/export.jsonl --min-rating 1
 python training/prepare_dataset.py data/export.jsonl --out training/data --exclude-source Claude
+python training/finetune_free.py --data training/data --check     # counts and length estimates, no GPU needed
 ```
-This produces `train.jsonl` and `val.jsonl` in the standard `{"messages", "tools"}` chat format with
-`tool_calls` and `tool` roles. Most chat templates (Qwen, Llama, Mistral) and TRL's `SFTTrainer` accept
-it directly.
+Aim for at least a few hundred rows before your first run. A thousand or more is better.
 
-### 3. Supervised fine-tuning (LoRA)
-Choose an open base with good tool calling and a permissive license, ideally a 7B–14B Qwen,
-Llama, Mistral or Gemma instruct model. Fine-tune it with QLoRA on one 24 GB GPU (an 8B model
-fits) or LoRA on one 80 GB GPU (up to about 32B). Use TRL, Axolotl or Unsloth.
+### 3. Fine-tune on a free GPU
+Open `training/SEEK_finetune.ipynb` in **Google Colab** (free T4) or **Kaggle** (about 30 free GPU
+hours a week), switch the runtime to GPU, run the cells, and upload `train.jsonl`, `val.jsonl` and
+`finetune_free.py` when asked. The notebook runs QLoRA with Unsloth on Qwen3-4B, learning only
+SEEK's own turns, and exports a quantized GGUF. Expect about 0.5–3 hours for a few thousand rows.
+Free sessions can be cut off, so start with a smaller dataset or one epoch if that happens.
 
-Starting hyperparameters: rank 16–64, learning rate 1e-4 to 2e-4, 2–3 epochs, context 16k–32k,
-and loss on assistant turns only.
+`finetune_free.py` was written without access to a GPU or model downloads. Its data checks are
+tested, but the training step is not. If a library has changed its API, the error will name the
+line to adjust.
 
-These training scripts are not shipped yet because they could not be tested here (no GPU in this
-build environment). The command shape for TRL is
-`trl sft --model_name_or_path <base> --dataset_name training/data --use_peft --lora_r 32 ...`.
-Check your TRL version's documentation for the exact flags.
+### 4. Install and compare
+```bash
+bash training/install_model.sh ~/Downloads/unsloth.Q4_K_M.gguf seek-1 qwen3:4b
+```
+Then compare the models on identical tasks. Set the Ollama model in Settings, or edit
+`data/settings.json`, and run the same seed for both:
+```bash
+python -m seek practice --backend ollama -n 50 --seed 1      # once with qwen3:4b, once with seek-1
+```
+Keep the new model only if it scores higher. Also run `python -m seek eval agentic --backend ollama`.
 
-### 4. Evaluate, then improve with preferences and RL
-- **Serve it:** `ollama create seek-1 -f training/Modelfile.example` (base + LoRA adapter, or a
-  merged GGUF). Select **Ollama → seek-1** in Settings.
-- **Measure:** `python -m seek eval agentic --backend ollama`, and compare against the base model
-  and against Claude. Only keep changes that move the scores.
-- **DPO:** pairs of 👍/👎 answers to similar prompts teach preferences cheaply.
-- **RL with verifiable rewards:** SEEK's eval checks (code runs, tests pass, the file contains X, the
-  answer matches) are reward functions. Generate many task variants, sample several trajectories
-  each, reward with the checks, and optimize with GRPO/PPO (TRL supports GRPO). This is the main
-  remaining lever for making a small model a competent agent on your workloads.
+### 5. Repeat
+Each round, the better model produces harder successes, which train the next model. Keep a fixed
+seed set for comparisons so you are measuring real progress. Expect gains to flatten after a few
+rounds on the same task families. New families, more samples, a larger base (8B fits a free T4)
+and your own real tasks get it moving again.
 
-### 5. Iterate
-Collect, export, train, evaluate, deploy, and repeat. Keep a frozen held-out eval set so you can
-tell real progress from overfitting.
+### Beyond SFT
+- **DPO:** pairs of a passing and a failing attempt on the same task (`--keep-failures` keeps the
+  failures rated 👎) teach preferences. TRL's `DPOTrainer` runs on the same free GPUs.
+- **RL with verifiable rewards (GRPO):** the practice checks are reward functions. This is the
+  strongest technique for agent skills, but it needs more GPU time than free tiers comfortably give.
 
-## A realistic first month
+## What "free" cannot buy
 
-| Week | Goal |
-|---|---|
-| 1 | Use SEEK daily on the Ollama backend with a strong open model and rate everything. Write 30 eval cases from your real tasks. |
-| 2 | Export and run a QLoRA SFT on an 8B model (rented GPU, a few hours). Evaluate against the base model. |
-| 3 | Build verifiable task generators for your top workflows and do a first GRPO run. |
-| 4 | Pick the best checkpoint, make it the default local backend, and keep Claude as the fallback for hard tasks. |
+- **Pre-training from scratch** (path C) is not possible on free resources at any useful size. The
+  smallest model that can follow instructions and use tools needs thousands of GPU-hours plus
+  a curated corpus of trillions of tokens.
+- **A model that can do anything.** A fine-tuned 4B–8B model running on a PC becomes good at what it
+  has practiced and stays weaker than frontier models at open-ended reasoning. The practical
+  setup is the one SEEK is built for: your own model for routine work and private data, with a
+  stronger backend for the hardest problems. SEEK's tools, memory and machine control work the
+  same with either.

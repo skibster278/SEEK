@@ -48,6 +48,8 @@ DEFAULTS: dict[str, Any] = {
     "voice": {"tts": True, "rate": 1.02, "pitch": 0.9, "voice_name": ""},
     "ui": {"quality": "auto"},  # auto | high | low
     "search": {"provider": "duckduckgo"},  # duckduckgo | brave (needs BRAVE_API_KEY)
+    # Who SEEK works for. Instructions are standing orders added to the system prompt verbatim.
+    "owner": {"name": "", "instructions": ""},
 }
 
 _lock = threading.Lock()
