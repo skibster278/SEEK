@@ -86,14 +86,21 @@ Everything below is implemented and covered by the automated tests, except where
   orbital rings) whose color and motion follow SEEK's state (idle, thinking, acting, waiting,
   speaking, error). Pulses fire on tool calls and satellites mark running tasks. It needs no
   post-processing, auto-downgrades on slow GPUs and pauses in background tabs.
+- **Phone app:** SEEK is a PWA — "Add to Home Screen" on iPhone/Android for a full-screen app icon,
+  plus real Web Push (VAPID, no third-party push service) so SEEK can notify your phone when it
+  needs an approval. See [docs/MACHINES.md#phone-pwa](docs/MACHINES.md#phone-pwa) for the HTTPS
+  requirement to reach SEEK from a phone that isn't the machine it runs on.
 - **Extensibility:** drop a `.py` file with an `@tool` function into `plugins/` and click Reload. New
   model backends are a single class. Tools can be enabled or disabled live.
 - **Owner control:** set your name and standing instructions in Settings → Owner. They go into SEEK's
   system prompt word for word on every backend, and into exported training data.
-- **Self-practice:** `seek practice` generates unlimited auto-graded tasks (data analysis, log search,
-  coding against hidden tests, bug fixing) and keeps only verified successes as training data.
-  `training/SEEK_finetune.ipynb` fine-tunes your own model on that data on a free Colab or Kaggle GPU
-  ([docs/TRAINING.md](docs/TRAINING.md)).
+- **Self-practice:** `seek practice` generates unlimited auto-graded tasks — data analysis, log search,
+  algorithms (Dijkstra), coding against hidden tests, bug fixing, and an authorized local
+  brute-force demo against a toy login service SEEK builds and tears down on `127.0.0.1` — and keeps
+  only verified successes as training data. `seek bootstrap` produces thousands more real tool-use
+  trajectories with no model at all, by replaying each task's reference solution through the real
+  agent loop. `training/SEEK_finetune.ipynb` fine-tunes your own model on that data on a free Colab
+  or Kaggle GPU ([docs/TRAINING.md](docs/TRAINING.md)).
 - **Evaluation and learning:** JSON eval suites with programmatic checks and LLM-judge rubrics, results
   stored and browsable in the UI, 👍/👎 ratings on tasks, and export of rated trajectories in a
   fine-tuning-ready format.

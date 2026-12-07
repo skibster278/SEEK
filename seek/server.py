@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketD
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, push
 from .agent.approvals import approvals
 from .agent.loop import Agent, load_history
 from .agent.tasks import tasks
@@ -42,6 +42,7 @@ async def lifespan(app: FastAPI):
     registry.load_plugins(PLUGINS_DIR)
     machines.seed_defaults()
     _recover_after_crash()
+    push.install()
     yield
     await tasks.stop_all()
     await machines.close_all()
@@ -319,6 +320,29 @@ async def set_secret(body: dict = Body(...)):
 async def delete_secret(name: str):
     vault.delete(name)
     return vault.list()
+
+
+# ---- push notifications (approval requests, on your phone) -----------------
+@app.get("/api/push/vapid-public-key")
+async def push_public_key():
+    return {"key": push.public_key_b64()}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(body: dict = Body(...)):
+    sub = body.get("subscription") or {}
+    keys = sub.get("keys") or {}
+    if not sub.get("endpoint") or not keys.get("p256dh") or not keys.get("auth"):
+        raise HTTPException(400, "a complete PushSubscription is required")
+    push.subscribe(sub["endpoint"], keys["p256dh"], keys["auth"])
+    return {"ok": True}
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(body: dict = Body(...)):
+    if body.get("endpoint"):
+        push.unsubscribe(body["endpoint"])
+    return {"ok": True}
 
 
 # ---- tools -----------------------------------------------------------------

@@ -6,25 +6,7 @@ from seek.config import WORKSPACE_DIR
 from seek.evals.runner import _has_number, _py_check
 from seek.learning import practice as P
 
-REFERENCE = {
-    "is_prime": "def is_prime(n):\n    return n > 1 and all(n % d for d in range(2, int(n**.5) + 1))\n",
-    "to_roman": ("def to_roman(n):\n    out = ''\n    for v, s in [(1000,'M'),(900,'CM'),(500,'D'),(400,'CD'),(100,'C'),(90,'XC'),(50,'L'),"
-                 "(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:\n        while n >= v:\n            out += s; n -= v\n    return out\n"),
-    "rle": "import itertools\ndef rle(s):\n    return ''.join(f'{k}{len(list(g))}' for k, g in itertools.groupby(s))\n",
-    "merge_intervals": ("def merge_intervals(xs):\n    out = []\n    for a, b in sorted(xs):\n        if out and a <= out[-1][1]:\n"
-                        "            out[-1][1] = max(out[-1][1], b)\n        else:\n            out.append([a, b])\n    return out\n"),
-    "flatten": ("def flatten(x):\n    out = []\n    for i in x:\n        out += flatten(i) if isinstance(i, (list, tuple)) else [i]\n    return out\n"),
-    "word_freq": ("import re, collections\ndef word_freq(text, k):\n    c = collections.Counter(re.findall('[a-z]+', text.lower()))\n"
-                  "    return sorted(c.items(), key=lambda t: (-t[1], t[0]))[:k]\n"),
-    "valid_parens": ("def valid_parens(s):\n    st, pairs = [], {')': '(', ']': '[', '}': '{'}\n    for ch in s:\n        if ch in '([{': st.append(ch)\n"
-                     "        elif ch in pairs:\n            if not st or st.pop() != pairs[ch]: return False\n    return not st\n"),
-    "lcs_len": ("def lcs_len(a, b):\n    prev = [0] * (len(b) + 1)\n    for x in a:\n        cur = [0]\n        for j, y in enumerate(b):\n"
-                "            cur.append(prev[j] + 1 if x == y else max(prev[j + 1], cur[j]))\n        prev = cur\n    return prev[-1]\n"),
-}
-FIXES = {"average": "def average(xs):\n    return sum(xs) / len(xs)\n", "last_n": "def last_n(xs, n):\n    return xs[-n:]\n",
-         "count_vowels": "def count_vowels(s):\n    return sum(1 for c in s.lower() if c in 'aeiou')\n",
-         "dedupe": "def dedupe(xs):\n    return list(dict.fromkeys(xs))\n",
-         "clamp": "def clamp(x, lo, hi):\n    return max(lo, min(hi, x))\n"}
+REFERENCE, FIXES = P.REFERENCE, {k: v[0] for k, v in P.BUG_FIX.items()}
 
 
 def _setup(case):
@@ -35,6 +17,11 @@ def _setup(case):
 
 
 def _checks_pass(case, answer=""):
+    """A lightweight stand-in for runner.run_case's check loop, for testing generators in
+    isolation (no live agent/tools). Only number/contains/py_check are meaningful outside a real
+    multi-turn run; tool_output_contains scans the *whole* transcript's tool results, which this
+    single-shot helper has none of, so callers filter it out of case["checks"] before calling this
+    (the real tool_output_contains behavior is covered by the end-to-end bootstrap tests below)."""
     for chk in case["checks"]:
         typ, val = chk["type"], chk["value"]
         if typ == "number":
@@ -45,7 +32,7 @@ def _checks_pass(case, answer=""):
         elif typ == "py_check":
             ok, _ = _py_check(val)
         else:
-            raise AssertionError(typ)
+            raise AssertionError(f"{typ}: filter this check type out before calling _checks_pass")
         if not ok:
             return False
     return True
@@ -75,10 +62,11 @@ def test_bug_tasks_fail_before_and_pass_after_fix():
     seen = set()
     while len(seen) < len(P.BUGS):
         case = P.fix_bug(rng, f"b{len(seen)}")
-        name = re.search(r"practice/\S+/(\w+)\.py\. Find", case["prompt"]).group(1)
+        name = next(p.rsplit("/", 1)[-1][:-3] for p in case["setup_files"] if not p.rsplit("/", 1)[-1].startswith("test_"))
         if name in seen:
             continue
         seen.add(name)
+        case["checks"] = [c for c in case["checks"] if c["type"] == "py_check"]
         _setup(case)
         assert not _checks_pass(case), f"{name}: the buggy version must fail"
         (WORKSPACE_DIR / f"practice/{case['id']}/{name}.py").write_text(FIXES[name])
@@ -97,6 +85,61 @@ def test_data_tasks_have_consistent_answers():
     rows = [l.split(",") for l in next(iter(case["setup_files"].values())).splitlines()[1:]]
     total = round(sum(int(u) * float(p) for r, _, u, p in rows if r == region), 2)
     assert _checks_pass(case, f"Revenue for {region}: ${total:,.2f}")
+
+
+def test_graph_tasks_accept_correct_and_reject_buggy_dijkstra():
+    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    for seed in range(20):
+        rng = random.Random(seed)
+        case = P.graph_shortest_path(rng, f"g{seed}")
+        case["checks"] = [c for c in case["checks"] if c["type"] == "py_check"]
+        path = f"practice/g{seed}/pathfind.py"
+        (WORKSPACE_DIR / path).parent.mkdir(parents=True, exist_ok=True)
+        (WORKSPACE_DIR / path).write_text("def shortest_path(*a, **k):\n    return 'wrong'\n")
+        assert not _checks_pass(case), "a stub must fail the graph task"
+        (WORKSPACE_DIR / path).write_text(P.DIJKSTRA_SRC)
+        assert _checks_pass(case), f"seed {seed}: the reference Dijkstra must pass its own generated checks"
+
+
+def test_graph_demo_scripts_are_syntactically_valid():
+    # Regression test: an f-string embedding repr() of a single-quoted node name inside a
+    # single-quoted print literal previously produced a quote collision (SyntaxError at runtime).
+    for seed in range(40):
+        rng = random.Random(seed)
+        for buggy in (False, True):
+            case = P._graph_task(random.Random(seed * 7 + buggy), f"c{seed}{buggy}", buggy)
+            for role, calls in case["demo"]:
+                for name, args in calls:
+                    if name == "run_python":
+                        compile(args["code"], "<demo>", "exec")  # raises SyntaxError if broken
+
+
+def test_graph_bug_variant_fails_before_and_passes_after_fix():
+    rng = random.Random(4)
+    for seed in range(15):
+        case = P.graph_shortest_path_bug(random.Random(seed), f"gb{seed}")
+        case["checks"] = [c for c in case["checks"] if c["type"] == "py_check"]
+        _setup(case)
+        assert not _checks_pass(case), f"seed {seed}: the buggy Dijkstra must fail its own test"
+        path = next(iter(case["setup_files"]))
+        (WORKSPACE_DIR / path).write_text(P.DIJKSTRA_SRC)
+        assert _checks_pass(case), f"seed {seed}: the fixed Dijkstra must pass"
+
+
+async def test_brute_force_login_runs_a_real_local_http_attack():
+    """The demo starts a real server on 127.0.0.1, sends real HTTP requests to find the
+    password, and the server self-terminates shortly after — it never leaves localhost."""
+    import subprocess
+
+    from seek.learning.bootstrap import bootstrap
+
+    res = await bootstrap(n=6, families=["brute_force_login"], seed=12, log=lambda *_: None, progress_every=0)
+    assert res["families"]["brute_force_login"] == {"attempts": 6, "kept": 6}
+    import time
+
+    time.sleep(11)  # past the server's self-destruct watchdog
+    out = subprocess.run(["pgrep", "-f", "login_server.py"], capture_output=True, text=True)
+    assert out.stdout.strip() == "", f"login_server.py processes still running: {out.stdout}"
 
 
 async def test_practice_keeps_only_verified_successes():

@@ -28,6 +28,9 @@ PERSIST = {"message", "tool.start", "tool.end", "plan", "approval.request", "app
 class EventBus:
     def __init__(self) -> None:
         self._subs: set[asyncio.Queue] = set()
+        # Fire-and-forget callbacks (e.g. push.py's approval notifier), run after fan-out.
+        # Each should schedule its own async work and never raise; publish() never awaits them.
+        self.on_event: list = []
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=2000)
@@ -54,6 +57,11 @@ class EventBus:
                     q.put_nowait(event)
                 except Exception:
                     pass
+        for cb in self.on_event:
+            try:
+                cb(event)
+            except Exception:
+                pass
         return event
 
 

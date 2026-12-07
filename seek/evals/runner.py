@@ -13,6 +13,7 @@ Check types:
   number                               - the answer contains this number (value, or [value, tolerance]);
                                          thousands separators are ignored
   py_check                             - Python code run in the workspace exits 0 (tests SEEK's files)
+  tool_output_contains                 - some tool result contained this text
   max_turns                            - finished within N model turns
   judge                                - an LLM grader applies a rubric (skipped on offline)
 """
@@ -34,7 +35,7 @@ from ..agent.tasks import tasks
 from ..config import ROOT, WORKSPACE_DIR, settings
 from ..db import get_db
 from ..memory import memory
-from ..models import get_backend
+from ..models import Backend, get_backend
 from ..tools import registry
 
 SUITES = ROOT / "evals" / "suites"
@@ -51,6 +52,11 @@ def _tool_calls(history: list[dict]) -> tuple[list[str], int, int]:
             if b.get("type") == "tool_result" and b.get("is_error"):
                 errors += 1
     return names, errors, turns
+
+
+def _result_text(block: dict) -> str:
+    c = block.get("content", "")
+    return "\n".join(x.get("text", "") for x in c if x.get("type") == "text") if isinstance(c, list) else str(c)
 
 
 async def _judge(backend, rubric: str, prompt: str, answer: str) -> tuple[bool, str]:
@@ -90,8 +96,9 @@ def _py_check(code: str, timeout: int = 60) -> tuple[bool, str]:
     return r.returncode == 0, err[:300]
 
 
-async def run_case(case: dict, backend_name: str | None, title_prefix: str = "[eval]") -> dict:
-    backend = get_backend(backend_name)
+async def run_case(case: dict, backend_name, title_prefix: str = "[eval]") -> dict:
+    """Run one case. ``backend_name`` is a registered backend name, or a Backend instance."""
+    backend = backend_name if isinstance(backend_name, Backend) else get_backend(backend_name)
     if case.get("requires") == "llm" and backend.name == "offline":
         return {"id": case["id"], "skipped": True, "reason": "needs a language model backend"}
     for rel, content in case.get("setup_files", {}).items():
@@ -140,6 +147,8 @@ async def run_case(case: dict, backend_name: str | None, title_prefix: str = "[e
             ok = _has_number(answer, v, float(tol))
         elif typ == "py_check":
             ok, note = await asyncio.to_thread(_py_check, val)
+        elif typ == "tool_output_contains":
+            ok = any(str(val) in _result_text(b) for m in history for b in m["content"] if b.get("type") == "tool_result")
         elif typ == "max_turns":
             ok = turns <= int(val)
         elif typ == "judge":

@@ -95,6 +95,37 @@ machines. To use SEEK from another device:
 2. Or a reverse proxy with TLS and its own authentication (Caddy, nginx + OAuth proxy, Tailscale
    Serve) in front of `python -m seek serve`. Do not serve plain HTTP on a public interface.
 
+## Phone / Home Screen app (PWA) {#phone-pwa}
+
+SEEK's web UI is a PWA: on a phone, add it to the Home Screen and it opens full-screen like a
+native app, with an icon, splash screen, and push notifications for approval requests.
+
+**Install (iPhone/Safari, Android/Chrome is similar):**
+
+1. Open SEEK's URL in Safari.
+2. Tap Share → **Add to Home Screen** → Add.
+3. Launch SEEK from the new Home Screen icon from now on, not from Safari's address bar — iOS only
+   treats the Home Screen launch as "installed" (full-screen, no browser chrome).
+
+**Push notifications** (so SEEK can nudge you when it needs an approval, without you having the
+tab open): open Settings inside SEEK → Phone → **Enable notifications**. Your browser will ask for
+notification permission once; allow it.
+
+**The HTTPS requirement.** Push notifications (and full PWA installability on iOS) only work in a
+*secure context*: HTTPS, or `http://localhost` when the browser and the server are the same
+machine. A phone is never the same machine as the computer running SEEK, so **loading SEEK's
+`http://127.0.0.1:7777` URL directly on your phone will not get you push notifications**, even
+though the rest of the app works fine over a plain local network. Reach SEEK from your phone the
+same way described in "Exposing SEEK beyond localhost" above, with TLS:
+
+- An SSH tunnel does *not* help here, since it still presents as `http://localhost` only on the
+  tunneling machine, not your phone.
+- Use a reverse proxy with TLS (Caddy, nginx, Tailscale Serve) in front of `python -m seek serve`,
+  or a tool like `cloudflared tunnel` / `ngrok` that gives you a public HTTPS URL. Whatever you
+  pick, keep the token requirement in place — HTTPS does not replace authentication.
+- Once SEEK is reachable at an `https://` URL from your phone, "Add to Home Screen" and push both
+  work normally.
+
 ## Threat model in one paragraph
 
 The risky inputs are web pages and documents SEEK reads, which can contain prompt injection. SEEK's

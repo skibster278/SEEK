@@ -90,6 +90,13 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     details TEXT NOT NULL,
     created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint TEXT NOT NULL UNIQUE,  -- the browser push service URL; identifies the subscription
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created REAL NOT NULL
+);
 """
 
 

@@ -1,0 +1,16 @@
+{
+  "name": "SEEK — Specialized Enhanced Engineered King",
+  "short_name": "SEEK",
+  "description": "A personal AI operator: its own agent loop, memory, tools and machine control.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#02050b",
+  "theme_color": "#02050b",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

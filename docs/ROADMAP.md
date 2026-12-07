@@ -31,8 +31,13 @@ Ordered by value per effort.
 12. **Mobile layout and a PWA** for approvals on your phone.
 
 ## Intelligence you own
-13. Run the free loop in [TRAINING.md](TRAINING.md): practice, then fine-tune, then compare, then repeat.
+13. Run the free loop in [TRAINING.md](TRAINING.md): `seek bootstrap` for volume, `seek practice` for
+    real reasoning, then fine-tune, then compare, then repeat.
 14. Add practice families that mirror your real work (web research with known answers, browser
-    form-filling on local test sites, multi-file refactors with test suites).
+    form-filling on local test sites, multi-file refactors with test suites). The pentest-style
+    `brute_force_login` family (a local, self-owned, self-terminating demo target) is a template for
+    more authorized security-testing practice: SSRF/path-traversal demos against a local toy
+    server, a rate-limiting-bypass demo, a dependency-confusion demo — always a target SEEK creates
+    and owns on localhost for the duration of one task, never a real external site.
 15. Automate training on Kaggle through its API (`kaggle kernels push`), so the loop runs unattended.
 16. DPO from passing and failing attempt pairs, then GRPO with the practice checks as rewards.

@@ -66,6 +66,7 @@ def main() -> None:
     ap.add_argument("--base", default="unsloth/Qwen3-4B-unsloth-bnb-4bit",
                     help="open-weight base; its Ollama counterpart must be used in install_model.sh")
     ap.add_argument("--max-len", type=int, default=8192)
+    ap.add_argument("--max-rows", type=int, default=0, help="train on a random subset (free GPUs: ~1200 rows per session is realistic)")
     ap.add_argument("--epochs", type=float, default=2)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--rank", type=int, default=32)
@@ -78,6 +79,11 @@ def main() -> None:
     train_rows, val_rows = check(Path(a.data))
     if a.check:
         return
+    if a.max_rows and len(train_rows) > a.max_rows:
+        import random
+
+        random.Random(3407).shuffle(train_rows)
+        train_rows = train_rows[:a.max_rows]
 
     from unsloth import FastLanguageModel, is_bf16_supported  # noqa: I001  (unsloth must be imported first)
     from unsloth.chat_templates import train_on_responses_only

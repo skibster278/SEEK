@@ -38,11 +38,13 @@ def _strip_images(blocks):
     return out
 
 
-def export_jsonl(min_rating: int = 0) -> str:
+def export_jsonl(min_rating: int = 0, only_source: str | None = None) -> str:
     tools = [t.spec() for t in registry.all()]
     system = build_system_prompt()
     lines = []
     for t in get_db().query("SELECT * FROM tasks WHERE rating >= ? AND title NOT LIKE '[eval]%' ORDER BY created", (min_rating,)):
+        if only_source and only_source.lower() not in (t["backend"] or "").lower():
+            continue
         hist = load_history(t["id"])
         if not hist:
             continue

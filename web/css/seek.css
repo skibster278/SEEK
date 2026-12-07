@@ -66,7 +66,8 @@ body.q-high .panel, body.q-high #composer { backdrop-filter: blur(10px); }
 .btn.danger:hover { background: rgba(255,77,109,.25); }
 .btn.small { padding: 4px 8px; font-size: 11px; }
 .btn:disabled { opacity: .4; cursor: default; }
-input, textarea, select { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; outline: none; }
+input, textarea, select { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; outline: none;
+  font-size: 16px; } /* 16px stops iOS Safari auto-zooming the page when a field is focused */
 input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 select option { background: var(--panel-solid); }
 .toggle { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--dim); cursor: pointer; }
@@ -142,7 +143,7 @@ select option { background: var(--panel-solid); }
 
 #composer { background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px; box-shadow: 0 0 30px rgba(54,224,255,.08); }
 #composer .row { display: flex; gap: 8px; align-items: flex-end; }
-#input { flex: 1; resize: none; max-height: 180px; min-height: 40px; background: transparent; border: 0; padding: 9px 4px; font-size: 14.5px; }
+#input { flex: 1; min-width: 0; resize: none; max-height: 180px; min-height: 40px; background: transparent; border: 0; padding: 9px 4px; font-size: 14.5px; }
 .hint-row { display: flex; gap: 16px; margin-top: 6px; padding-left: 4px; align-items: center; }
 #attachments { display: flex; gap: 6px; flex-wrap: wrap; }
 #attachments .att { font-size: 11.5px; border: 1px solid var(--line); padding: 2px 8px; border-radius: 10px; margin-bottom: 6px; cursor: pointer; }
@@ -225,6 +226,38 @@ select option { background: var(--panel-solid); }
 /* responsive */
 @media (max-width: 1250px) { #layout { grid-template-columns: 220px 1fr 360px; } .tag { display: none; } }
 @media (max-width: 980px) {
-  #layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; overflow-y: auto; }
-  #left { max-height: 180px; } #right { min-height: 360px; } html, body { overflow: auto; }
+  /* minmax(0, 1fr), not bare 1fr: a plain 1fr track's minimum is "auto", which Chromium resolves
+     from the min-content size of whatever it contains (here, a flex row with a textarea whose
+     intrinsic cols-based width survives min-width:0 in min-content calculations) — so the track
+     grows past the viewport instead of letting its children shrink/wrap/scroll internally. */
+  #layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; overflow-y: auto; }
+  #left { max-height: 180px; } #right { min-height: 360px; } html, body { overflow-y: auto; overflow-x: hidden; }
+}
+
+/* phone / installed-PWA: safe-area insets (notch, home indicator), no accidental zoom or
+   horizontal scroll, and comfortably tappable controls */
+#topbar { padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
+@supports (top: env(safe-area-inset-top)) {
+  #topbar { height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
+  #layout { top: calc(52px + env(safe-area-inset-top)); }
+}
+@media (pointer: coarse) {
+  #input { font-size: 16px; } /* matches the generic input/textarea/select fix above, for this ID-specific rule */
+  .btn, .chip, select { min-height: 40px; } /* .icon-btn is already 40x40 */
+  #composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  #layout { padding: 8px; gap: 8px; height: calc(100dvh - 52px); } /* dvh tracks the iOS keyboard; vh does not */
+  .logo { letter-spacing: .3em; font-size: 17px; } .tag { display: none; }
+  #left { max-height: 150px; } #right { min-height: 320px; }
+  .panel-head, .card { padding-left: 10px; padding-right: 10px; }
+  #welcome .hello { font-size: 20px; } .chip { padding: 8px 12px; }
+  /* the topbar's badges don't shrink below their content on their own (flex items default to a
+     min-width equal to their text) — without this they overflow the viewport instead of fitting */
+  #topbar { gap: 8px; }
+  .engine { max-width: 28vw; font-size: 9.5px; padding: 3px 7px; gap: 5px; }
+  .state-pill { min-width: 0; padding: 4px 7px; font-size: 9.5px; }
+  /* only this button (not .btn generally — some hold longer text that must stay free to wrap,
+     or its own min-content width forces the single-column mobile grid track to overflow) */
+  #stop-all { white-space: nowrap; font-size: 9.5px; padding: 6px 8px; }
 }

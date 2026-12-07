@@ -1,6 +1,7 @@
 import { Core3D } from './core3d.js';
 import { Voice } from './voice.js';
 import { esc, md, visual } from './render.js';
+import { disablePush, enablePush, pushStatus, registerServiceWorker, supported as pushSupported } from './push.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -10,7 +11,7 @@ const h = (html) => { const t = document.createElement('template'); t.innerHTML 
 const S = {
   token: '', tasks: new Map(), current: null, settings: {}, backends: [], machines: [], tools: [], vault: [],
   taskState: {}, voiceState: 'idle', stream: null, thinkEl: null, chips: new Map(), acts: new Map(),
-  lastAssistant: {}, screenMachine: 'browser', pendingAttachments: [], evalsCache: [],
+  lastAssistant: {}, screenMachine: 'browser', pendingAttachments: [], evalsCache: [], pushStatus: 'checking',
 };
 const PRICES = { // USD per million tokens [input, output]; cache reads 0.1x, writes 1.25x input
   'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-fable-5-2': [8, 40], 'claude-fable-5-1': [10, 50],
@@ -561,8 +562,28 @@ function renderSettings() {
     <div class="row"><label>rate</label><input type="number" step="0.05" data-s="voice.rate" value="${s.voice.rate}"></div>
     <div class="row"><label>pitch</label><input type="number" step="0.05" data-s="voice.pitch" value="${s.voice.pitch}"></div>
     <div class="row"><label>3D quality</label><select data-s="ui.quality">${['auto', 'high', 'low'].map((o) => `<option ${s.ui.quality === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
-    <div class="dim small-note" style="padding:0">Voice uses your browser's speech engines${voice.sttSupported ? '' : ' (speech recognition unavailable here: use Chrome or Edge)'}.</div></div>`;
+    <div class="dim small-note" style="padding:0">Voice uses your browser's speech engines${voice.sttSupported ? '' : ' (speech recognition unavailable here: use Chrome or Edge)'}.</div></div>
+  <div class="card"><h4>PHONE</h4>
+    <div class="dim small-note" style="padding:0 0 6px">On your iPhone: open this page in Safari, tap Share, then "Add to Home Screen". SEEK then opens
+      full-screen like an app. This needs SEEK reachable over HTTPS or on the phone's own localhost
+      — see docs/MACHINES.md.</div>
+    <div class="row"><label>push notifications</label>
+      <span id="push-state">${{ unsupported: 'unsupported in this browser', denied: 'blocked by the browser',
+        on: '● enabled', off: 'off', checking: 'checking…' }[S.pushStatus] || S.pushStatus}</span>
+      ${pushSupported() ? `<button class="btn small" id="push-toggle">${S.pushStatus === 'on' ? 'Disable' : 'Enable'}</button>` : ''}
+    </div>
+    <div class="dim small-note" style="padding:0">Approval requests can then reach you as a phone notification, like any other installed app.</div></div>`;
 }
+$('#settings').addEventListener('click', async (e) => {
+  if (e.target.id !== 'push-toggle') return;
+  if (S.pushStatus === 'on') { await disablePush(api); S.pushStatus = 'off'; }
+  else {
+    const r = await enablePush(api);
+    if (!r.ok) { toast(r.reason, 'warn', 6000); S.pushStatus = await pushStatus(); }
+    else { S.pushStatus = 'on'; toast('Push notifications enabled.', 'info', 2500); }
+  }
+  renderSettings();
+});
 $('#settings').addEventListener('change', async (e) => {
   let patchObj;
   if (e.target.name === 'backend') patchObj = { backend: e.target.value };
@@ -598,6 +619,8 @@ async function boot() {
   applySettings(); renderTasks(); renderScreenSelect(); renderMachines(); renderTools(); updateCoreState();
   (st.approvals || []).forEach(showApproval);
   connect();
+  registerServiceWorker();
+  pushStatus().then((v) => { S.pushStatus = v; if (activeTab() === 'settings') renderSettings(); });
   const active = st.tasks.find((t) => !/^\[(eval|practice)\]/.test(t.title) && !t.parent_id);
   if (active && Date.now() / 1000 - active.updated < 3600) selectTask(active.id);
   if (!st.backends.find((b) => b.active)?.available) toast(`${st.backends.find((b) => b.active)?.status || 'Backend unavailable'} — open Settings to choose a backend.`, 'warn', 9000);

@@ -109,9 +109,11 @@ class OfflineBackend(Backend):
             if r.get("is_error"):
                 return "I couldn't open it:\n\n" + _result_text(r)[:400], []
             return "The page is open; the live screen is in the Screen panel.\n\n" + _result_text(r)[:400], []
-        if m := re.match(r"(?:calculate|compute|eval(?:uate)?)\s+(.+)", text, re.I):
+        if m := re.match(r"(?:calculate|compute|eval(?:uate)?)\s+(.+)$|what(?:'s| is)\s+(.+)$", text, re.I):
+            expr = (m.group(1) or m.group(2)).strip().rstrip(" ?.!")
+            expr = re.sub(r"\s*,?\s*exactly\s*$", "", expr, flags=re.I).rstrip(" ?.!")
             if n == 0:
-                return "", [_tool("run_python", {"code": f"print({m.group(1).strip()})"})]
+                return "", [_tool("run_python", {"code": f"print({expr})"})]
             return "Result:\n\n```\n" + _result_text(rounds[-1][0]) + "\n```", []
         if m := re.search(r"```(?:python)?\n(.+?)```", text, re.S):
             if n == 0:

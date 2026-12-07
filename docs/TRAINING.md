@@ -45,16 +45,46 @@ Everything below runs on free resources: your own PC for data, and a free cloud 
         └──────────────────────────── SEEK practices with the new model ◄────────────────────────────────┘
 ```
 
+### 0. Bootstrap: real tool-use trajectories with no model at all
+```bash
+python -m seek bootstrap -n 3000 --prepare
+```
+Every practice task also ships a **reference solution** written as a script of agent turns. `seek
+bootstrap` replays that script through SEEK's real agent loop — real `write_file`, `run_python`,
+`run_shell`, `edit_file`, `update_plan` calls, real tool results — with no language model doing any
+reasoning (`models/scripted_backend.py` just plays the script back). Only tasks that pass their own
+checks are kept, so a bug in a reference solution is caught and discarded rather than taught. This
+can run unattended at thousands of tasks an hour (about 1,000/minute on ordinary hardware) and
+produces real, verified tool-call trajectories at no cost, labelled "Scripted reference solutions"
+so they're never confused with model output. `--prepare` chains export + `prepare_dataset.py`
+straight into `training/data/`.
+
+What this teaches a small model: SEEK's exact tool-call format and its working habits — write a
+plan, make the change, run it, read a failure, make the minimal fix, re-run, report only what was
+verified. What it does **not** teach: problem solving on tasks it hasn't seen. Mix bootstrap data
+with real `seek practice` / real-task data (below) rather than relying on it alone.
+
 ### 1. Practice: free, verified training data
 ```bash
 ollama pull qwen3:4b                          # the base model you will improve (Apache-2.0)
 python -m seek practice --backend ollama -n 200 --samples 2
 ```
-`seek practice` generates fresh tasks whose result a program can check: arithmetic, CSV
-analysis, log searching, writing functions that must pass hidden tests, and fixing bugs so a test
-passes. SEEK attempts each one with its full agent loop and tools. Each attempt is graded
-automatically, and **only verified successes are kept**, rated 👍. `--forever` keeps practicing in rounds
-until you press Ctrl+C. Pass rates per family appear in the Evals panel under the suite "practice".
+`seek practice` generates fresh tasks whose result a program can check — SEEK attempts each one for
+real, with its full agent loop and tools, and only verified successes are kept, rated 👍. The task
+families (`seek/learning/practice.py`), from easiest to hardest:
+
+| Family | Tests |
+|---|---|
+| `arithmetic` | basic calculation via `run_python` |
+| `csv_analysis`, `log_search` | reading and correctly aggregating structured data |
+| `write_code`, `num_pipeline`, `text_pipeline` | writing a function from a spec that passes hidden tests |
+| `fix_bug`, `num_pipeline_bug`, `text_pipeline_bug` | reproducing a failing test, diagnosing, and making a minimal fix |
+| `graph_shortest_path`(`_bug`) | a real algorithm (Dijkstra) with more edge cases: disconnected nodes, self-pairs, multiple test cases |
+| `brute_force_login` | **authorized local security testing**: SEEK writes a toy login service bound to `127.0.0.1`, starts it, and finds its password by trying real candidates from a wordlist over HTTP against its own `/login` endpoint — a live demo of why a login with no rate limiting or lockout is breakable. The service is generated fresh per task, never leaves localhost, and self-terminates after a few seconds; this is a lab target SEEK builds and owns for the duration of one task, not a tool pointed at any real site. |
+
+`--families graph_shortest_path,brute_force_login` runs a subset. `--forever` keeps practicing in
+rounds until you press Ctrl+C. Pass rates per family appear in the Evals panel under the suite
+"practice".
 
 This is rejection-sampling fine-tuning (also called STaR): the model learns from its own best
 verified attempts. Two consequences follow:

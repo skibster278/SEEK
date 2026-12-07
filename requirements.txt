@@ -6,3 +6,4 @@ playwright>=1.48
 asyncssh>=2.17
 cryptography>=42
 pillow>=10
+pywebpush>=2.0
