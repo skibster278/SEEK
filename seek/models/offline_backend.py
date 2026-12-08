@@ -73,6 +73,12 @@ class OfflineBackend(Backend):
     def route(self, text: str, rounds: list) -> tuple[str, list[dict]]:
         t = text.lower()
         n = len(rounds)
+        if (re.search(r"\b(?:guess|crack|brute[ -]?force)\b", t)
+                and re.search(r"\b(?:password|passcode|pin)\b", t)):
+            return ("Is this a fictional password puzzle using made-up data, or a real account? "
+                    "Please do not share any password you actually use. "
+                    "Offline mode can ask this clarification; connect a reasoning model to work "
+                    "through fictional clues. For a real account, use password reset or account recovery."), []
         if m := re.match(r"(?:please )?remember(?: that)? (.+)", text, re.I | re.S):
             if n == 0:
                 return "Saving that to long-term memory.", [_tool("memory_save", {"content": m.group(1).strip(), "kind": "fact", "importance": 3})]
