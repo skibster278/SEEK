@@ -101,7 +101,17 @@ class GroqBackend(Backend):
             async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=5)) as c:
                 async with c.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=headers) as r:
                     if r.status_code >= 400:
-                        raise BackendError(f"Groq error {r.status_code}: {(await r.aread()).decode()[:300]}")
+                        body_text = (await r.aread()).decode()[:300]
+                        # 429 (rate limit) and 5xx (transient server trouble) are worth retrying —
+                        # the agent loop already backs off and retries on retryable=True. A free
+                        # tier's rate limit resets quickly, so a flat "Groq error 429" otherwise
+                        # surfaces to the user as a hard failure for something that clears itself
+                        # within seconds.
+                        retryable = r.status_code == 429 or r.status_code >= 500
+                        msg = f"Groq error {r.status_code}: {body_text}"
+                        if r.status_code == 429:
+                            msg = f"Groq free-tier rate limit hit. {body_text}"
+                        raise BackendError(msg, retryable=retryable)
                     async for line in r.aiter_lines():
                         if cancel.is_set():
                             return TurnResult([], "cancelled", model=self.model)

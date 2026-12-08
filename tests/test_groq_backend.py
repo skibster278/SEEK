@@ -64,6 +64,10 @@ async def chat_completions(request: Request):
     if auth != "Bearer test-key":
         return StreamingResponse(iter(['data: {"error":"unauthorized"}\n\n']), media_type="text/event-stream",
                                   status_code=401)
+    last_text = body["messages"][-1].get("content", "")
+    if "TRIGGER_429" in last_text:
+        return StreamingResponse(iter(['data: {"error":{"message":"rate limit exceeded"}}\n\n']),
+                                  media_type="text/event-stream", status_code=429)
     if body.get("tools"):
         chunks = tool_call_reply("call_xyz", "get_weather", json.dumps({"city": "Tokyo"}))
     else:
@@ -180,6 +184,25 @@ async def test_tool_call_turn_reassembles_streamed_arguments(fake_api, monkeypat
     assert sink.tool_starts == [("get_weather", "call_xyz")]
     sent_tools = CALLS[0]["body"]["tools"]
     assert sent_tools[0]["function"]["name"] == "get_weather"
+
+
+async def test_rate_limit_is_marked_retryable(fake_api, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    b = GroqBackend(model="openai/gpt-oss-120b", base_url=fake_api)
+    with pytest.raises(BackendError) as exc_info:
+        await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "TRIGGER_429"}]}], [],
+                     _Sink(), asyncio.Event())
+    assert exc_info.value.retryable is True
+    assert "rate limit" in str(exc_info.value).lower()
+
+
+async def test_unauthorized_is_not_retryable(fake_api, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "wrong-key")
+    b = GroqBackend(model="openai/gpt-oss-120b", base_url=fake_api)
+    with pytest.raises(BackendError) as exc_info:
+        await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], [],
+                     _Sink(), asyncio.Event())
+    assert exc_info.value.retryable is False
 
 
 async def test_missing_api_key_raises_backend_error(monkeypatch):
