@@ -140,6 +140,7 @@ async def send_message(tid: str, body: dict = Body(...)):
             continue
         mt = mimetypes.guess_type(p.name)[0] or ""
         if mt in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+            text += f"\n\n[Attached image: {rel} — use read_file for follow-up inspection]"
             images.append({"type": "image", "source": {"type": "base64", "media_type": mt,
                                                          "data": base64.standard_b64encode(p.read_bytes()).decode()}})
         else:
