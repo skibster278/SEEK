@@ -126,3 +126,56 @@ async def fetch_url(ctx: ToolContext, url: str, offset: int = 0, max_chars: int 
     header = f"URL: {r.url}\nTitle: {title}\nLength: {len(text)} chars\n\n" if title or offset == 0 else ""
     tail = f"\n\n[... {more} more chars; call again with offset={offset + len(chunk)}]" if more > 0 else ""
     return ToolResult(header + chunk + tail)
+
+
+@tool(
+    "search_public_reference",
+    "Search Wikipedia or Wikidata for public reference information about topics, named public "
+    "figures, organizations and places. Returns source links, not verified identity matches. "
+    "Does not perform facial recognition or retrieve private records.",
+    {"properties": {
+        "query": {"type": "string"},
+        "database": {"type": "string", "enum": ["wikipedia", "wikidata"]},
+        "count": {"type": "integer"},
+    }, "required": ["query"]},
+    category="web",
+    summarize=lambda a: f"public reference: {a.get('query', '')}",
+)
+async def search_public_reference(
+    ctx: ToolContext, query: str, database: str = "wikipedia", count: int = 5,
+) -> ToolResult:
+    query = query.strip()
+    if not query:
+        return ToolResult("Enter a topic or public entity name.", is_error=True)
+    count = max(1, min(count, 10))
+    if database not in ("wikipedia", "wikidata"):
+        return ToolResult("Choose wikipedia or wikidata.", is_error=True)
+    params = {"format": "json"}
+    if database == "wikidata":
+        endpoint = "https://www.wikidata.org/w/api.php"
+        params.update(action="wbsearchentities", search=query, language="en", limit=count)
+    else:
+        endpoint = "https://en.wikipedia.org/w/api.php"
+        params.update(action="query", list="search", srsearch=query, srlimit=count)
+    try:
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA}) as client:
+            response = await client.get(endpoint, params=params)
+            response.raise_for_status()
+            data = response.json()
+        if "error" in data:
+            return ToolResult(f"Reference search failed: {data['error'].get('info', 'API error')}", is_error=True)
+        rows = data.get("search", []) if database == "wikidata" else data.get("query", {}).get("search", [])
+        results = []
+        for row in rows:
+            if database == "wikidata":
+                title = row.get("label", row["id"])
+                url = "https://www.wikidata.org/wiki/" + row["id"]
+                description = row.get("description", "")
+            else:
+                title = row["title"]
+                url = "https://en.wikipedia.org/?curid=" + str(row["pageid"])
+                description = html.unescape(re.sub("<[^>]+>", "", row.get("snippet", "")))
+            results.append(f"{title}\n{url}\n{description}")
+        return ToolResult("\n\n".join(results) or "No matching public references found.")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        return ToolResult(f"Public reference search failed: {exc}", is_error=True)

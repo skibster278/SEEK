@@ -18,6 +18,7 @@ class TaskManager:
     def __init__(self) -> None:
         self.running: dict[str, asyncio.Task] = {}
         self.agents: dict[str, Agent] = {}
+        self.pending: dict[str, list[tuple[str, list[dict]]]] = {}
         self._sem: asyncio.Semaphore | None = None
 
     @property
@@ -73,7 +74,11 @@ class TaskManager:
         if not task:
             raise KeyError(tid)
         if tid in self.running and not self.running[tid].done():
-            self.agents[tid].inbox.append(text)
+            agent = self.agents.get(tid)
+            if agent is not None and not images:
+                agent.inbox.append(text)
+            else:
+                self.pending.setdefault(tid, []).append((text, images or []))
             bus.publish("notice", tid, level="info", text="Message queued: SEEK will read it after the current step.")
             return "queued"
         if task["title"] in ("New task", "") and text.strip():
@@ -89,10 +94,13 @@ class TaskManager:
                 self.agents[tid] = agent
                 while True:
                     await agent.run_turn(text, images)
-                    if not agent.inbox:  # a message arrived just as the run finished
+                    if agent.inbox:
+                        text, images = "\n".join(agent.inbox), []
+                        agent.inbox = []
+                    elif self.pending.get(tid):
+                        text, images = self.pending[tid].pop(0)
+                    else:
                         break
-                    text, images = "\n".join(agent.inbox), []
-                    agent.inbox = []
             set_status(tid, "idle")
         except asyncio.CancelledError:
             if agent:
@@ -118,6 +126,7 @@ class TaskManager:
         finally:
             self.running.pop(tid, None)
             self.agents.pop(tid, None)
+            self.pending.pop(tid, None)
 
     async def stop(self, tid: str) -> bool:
         approvals.cancel_task(tid)
