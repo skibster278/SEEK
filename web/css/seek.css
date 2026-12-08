@@ -229,9 +229,18 @@ select option { background: var(--panel-solid); }
   /* minmax(0, 1fr), not bare 1fr: a plain 1fr track's minimum is "auto", which Chromium resolves
      from the min-content size of whatever it contains (here, a flex row with a textarea whose
      intrinsic cols-based width survives min-width:0 in min-content calculations) — so the track
-     grows past the viewport instead of letting its children shrink/wrap/scroll internally. */
-  #layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; overflow-y: auto; }
-  #left { max-height: 180px; } #right { min-height: 360px; } html, body { overflow-y: auto; overflow-x: hidden; }
+     grows past the viewport instead of letting its children shrink/wrap/scroll internally.
+     The center row's own minmax(240px, 1fr) floor matters just as much: #left and #right both
+     carry a min-height/max-height of their own, and with a plain "1fr" those two fixed sizes can
+     together squeeze the actual chat transcript down to a few px of empty space — seen for real
+     with a live conversation open (the chat was effectively invisible, hidden behind the composer
+     and the orb). The floor guarantees the conversation is always usable, even on a short screen. */
+  #layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(240px, 1fr) auto; overflow-y: auto; }
+  /* max-height alone caps the box but not its content: a grid row doesn't clip an item that
+     overflows it, so #left's own usage stats (turns/tokens), once a real conversation has run,
+     render tall enough to spill past the box and visually overlap the chat transcript below it —
+     seen for real, not hypothetical. overflow-y:auto makes the cap an actual scroll boundary. */
+  #left { max-height: 130px; overflow-y: auto; } #right { min-height: 220px; max-height: 40vh; } html, body { overflow-y: auto; overflow-x: hidden; }
 }
 
 /* phone / installed-PWA: safe-area insets (notch, home indicator), no accidental zoom or
@@ -249,7 +258,7 @@ select option { background: var(--panel-solid); }
 @media (max-width: 480px) {
   #layout { padding: 8px; gap: 8px; height: calc(100dvh - 52px); } /* dvh tracks the iOS keyboard; vh does not */
   .logo { letter-spacing: .3em; font-size: 17px; } .tag { display: none; }
-  #left { max-height: 150px; } #right { min-height: 320px; }
+  #left { max-height: 110px; overflow-y: auto; } #right { min-height: 180px; max-height: 38vh; }
   .panel-head, .card { padding-left: 10px; padding-right: 10px; }
   #welcome .hello { font-size: 20px; } .chip { padding: 8px 12px; }
   /* the topbar's badges don't shrink below their content on their own (flex items default to a

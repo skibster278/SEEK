@@ -610,6 +610,9 @@ function applySettings() {
 async function boot() {
   S.token = readToken();
   if (!S.token) return showAuth();
+  // The full hint wraps to 3 lines on a phone-width composer, forcing it tall enough to crowd out
+  // the actual conversation above it — a real bug, not hypothetical (seen with a live chat open).
+  if (window.matchMedia('(max-width: 480px)').matches) input.placeholder = 'Message SEEK…';
   welcome(); placeCore(); setTimeout(placeCore, 300);
   let st;
   try { st = await api('/api/state'); } catch { return; }
