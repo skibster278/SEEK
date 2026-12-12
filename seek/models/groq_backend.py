@@ -21,11 +21,11 @@ from ..config import settings
 from .base import Backend, BackendError, TurnResult
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_MODEL = "llama-3.1-8b-instant"
+DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 # Groq's free tier rate-limits per model (requests AND tokens per minute, ~6-12k TPM), so when one
 # model is limited another usually still has room. Tried in order after the selected model.
-FALLBACK_MODELS = ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "openai/gpt-oss-120b"]
+FALLBACK_MODELS = ["openai/gpt-oss-20b", "llama-3.1-8b-instant", "llama-3.3-70b-versatile", "openai/gpt-oss-120b"]
 
 # Every request re-sends the system prompt + all tool schemas + history, which on a ~8k-tokens/min
 # free tier means a single agent step can use most of the minute. The lean set keeps what a
@@ -43,9 +43,12 @@ _cooldown: dict[tuple[str, str], float] = {}  # (base_url, model) -> monotonic t
 
 
 class _RateLimited(Exception):
-    def __init__(self, wait: float, detail: str):
+    """This model can't serve the request right now (rate limit) or at all (not available to this
+    key/org: `unavailable`). Either way `turn` moves on to the next model."""
+
+    def __init__(self, wait: float, detail: str, unavailable: bool = False):
         super().__init__(detail)
-        self.wait, self.detail = wait, detail
+        self.wait, self.detail, self.unavailable = wait, detail, unavailable
 
 
 def _msg_chars(m: dict) -> int:
@@ -162,15 +165,21 @@ class GroqBackend(Backend):
         key = self._api_key()
         if not key:
             raise BackendError("No GROQ_API_KEY set. Get a free key at console.groq.com.")
-        waits, detail = [], ""
+        waits, detail, gone = [], "", []
         for model in self._chain():
             try:
                 return await self._turn_once(model, key, system, messages, tools, sink, cancel)
-            except _RateLimited as rl:  # this model is limited right now: try the next one
+            except _RateLimited as rl:  # this model can't serve us right now: try the next one
                 _cooldown[(self.base_url, model)] = time.monotonic() + rl.wait
-                waits.append(rl.wait); detail = rl.detail
-        raise BackendError(f"Groq free-tier rate limit hit. {detail}", retryable=True,
-                           retry_after=min(waits) if waits else None)
+                if rl.unavailable:
+                    gone.append(model)
+                else:
+                    waits.append(rl.wait)
+                detail = rl.detail
+        if not waits:  # nothing was merely rate-limited: every candidate is unavailable to this key
+            raise BackendError(f"None of the Groq models are available to this API key ({', '.join(gone)}). "
+                               f"Pick another in Settings → Groq model. {detail}")
+        raise BackendError(f"Groq free-tier rate limit hit. {detail}", retryable=True, retry_after=min(waits))
 
     async def _turn_once(self, model, key, system, messages, tools, sink, cancel) -> TurnResult:
         if tools and settings.get("groq.lean_tools", True):
@@ -202,6 +211,10 @@ class GroqBackend(Backend):
                             except ValueError:
                                 wait = 20.0
                             raise _RateLimited(min(max(wait, 2.0), 90.0), body_text)
+                        # 404 model_not_found (not enabled for this key/org, or retired): skip it, and
+                        # don't retry it for an hour.
+                        if r.status_code == 404 or "model_not_found" in body_text:
+                            raise _RateLimited(3600.0, body_text, unavailable=True)
                         raise BackendError(f"Groq error {r.status_code}: {body_text}", retryable=r.status_code >= 500)
                     async for line in r.aiter_lines():
                         if cancel.is_set():

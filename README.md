@@ -31,7 +31,7 @@ This creates `.venv`, installs dependencies and Chromium (first run only), start
 | Backend | Setup | Notes |
 |---|---|---|
 | Claude (default) | `ant auth login`, or `export ANTHROPIC_API_KEY=...`, before starting | Best results. Model, effort and options in Settings. |
-| Groq (free) | Free key at [console.groq.com](https://console.groq.com), no card needed: `export GROQ_API_KEY=...`, choose **Groq** in Settings | Real cloud reasoning (default `llama-3.1-8b-instant`, the lightest; `gpt-oss-20b`, `llama-3.3-70b` and `gpt-oss-120b` are selectable) at no cost, rate-limited. Any other OpenAI-compatible endpoint works too via `groq.base_url`. |
+| Groq (free) | Free key at [console.groq.com](https://console.groq.com), no card needed: `export GROQ_API_KEY=...`, choose **Groq** in Settings | Real cloud reasoning (default `openai/gpt-oss-20b`; `llama-3.1-8b-instant`, `llama-3.3-70b` and `gpt-oss-120b` are selectable, and SEEK skips any model your key can't use) at no cost, rate-limited. Any other OpenAI-compatible endpoint works too via `groq.base_url`. |
 | Local model | Install [Ollama](https://ollama.com), `ollama pull qwen3:8b`, choose **Ollama** in Settings | Runs fully on your machine; capability depends on the model. |
 | Offline | `./seek.sh --backend offline` | No model: routes simple commands to tools. For demos and tests. |
 

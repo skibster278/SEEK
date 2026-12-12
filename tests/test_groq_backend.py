@@ -67,6 +67,9 @@ async def chat_completions(request: Request):
     if body.get("model") == "limited-model":
         return StreamingResponse(iter(['data: {"error":{"message":"tpm limit"}}\n\n']), media_type="text/event-stream",
                                   status_code=429, headers={"retry-after": "7"})
+    if body.get("model") == "gone-model":
+        return StreamingResponse(iter(['{"error":{"message":"The model `gone-model` does not exist","code":"model_not_found"}}']),
+                                  media_type="application/json", status_code=404)
     last_text = body["messages"][-1].get("content", "")
     if "TRIGGER_429" in last_text:
         return StreamingResponse(iter(['data: {"error":{"message":"rate limit exceeded"}}\n\n']),
@@ -265,3 +268,24 @@ def test_compact_openai_trims_and_keeps_tool_pairs():
     for i, m in enumerate(out):
         if m["role"] == "tool":
             assert out[i - 1]["tool_calls"][0]["id"] == m["tool_call_id"]
+
+
+async def test_unavailable_model_is_skipped_and_remembered(fake_api, monkeypatch):
+    from seek.models import groq_backend
+    CALLS.clear(); groq_backend._cooldown.clear()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    b = GroqBackend(model="gone-model", base_url=fake_api)
+    b.fallback_models = ["spare-model"]
+    msg = [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}]
+    r = await b.turn("sys", msg, [], _Sink(), asyncio.Event())
+    assert r.model == "spare-model" and [c["body"]["model"] for c in CALLS] == ["gone-model", "spare-model"]
+    CALLS.clear()
+    await b.turn("sys", msg, [], _Sink(), asyncio.Event())
+    assert [c["body"]["model"] for c in CALLS] == ["spare-model"]  # not retried
+    # if every candidate is unavailable the error is clear and not retryable
+    groq_backend._cooldown.clear()
+    b.fallback_models = []
+    with pytest.raises(BackendError) as e:
+        await b.turn("sys", msg, [], _Sink(), asyncio.Event())
+    assert e.value.retryable is False and "gone-model" in str(e.value)
+    groq_backend._cooldown.clear()

@@ -39,7 +39,7 @@ DEFAULTS: dict[str, Any] = {
         # Free, no-card reasoning backend (Groq's free tier, or any OpenAI-compatible endpoint
         # pointed at via base_url). The API key itself comes from GROQ_API_KEY, never here.
         "base_url": "https://api.groq.com/openai/v1",
-        "model": "llama-3.1-8b-instant",
+        "model": "openai/gpt-oss-20b",
         "lean_tools": True,  # send a trimmed tool set: saves ~2k tokens/request on the free tier
     },
     "agent": {
