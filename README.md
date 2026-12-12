@@ -120,10 +120,12 @@ Everything below is implemented and covered by the automated tests, except where
   Run SEEK inside a VM or container if you want isolation.
 - Voice input relies on the browser's Web Speech API (Chrome, Edge or Safari; not Firefox).
   There is no wake word yet.
-- The realistic voice engine needs the server to reach `speech.platform.bing.com` outbound. It's
-  free and unofficial (reverse-engineered from Edge's own "read aloud" feature, not a published,
-  supported API), so it can change or go down without notice — that's why the fallback to the
-  browser voice is automatic, not optional.
+- The realistic voice engine speaks through a free provider chain the server tries in order:
+  Microsoft Edge neural voices (best quality, British male by default, via `speech.platform.bing.com`
+  over a WebSocket some hosts block), then Google Translate TTS (a British *accent*, plain HTTPS, very
+  widely reachable), then the device's own speech engine in the browser. All three are free and
+  unofficial, so any one can change without notice — the chain degrades automatically so SEEK keeps
+  talking. Settings → Voice → **Test voice** checks the whole path on the current device.
 - Claude still applies Anthropic's own usage policies. SEEK adds no topic restrictions of its own and
   is instructed to answer directly without lecturing. If the provider declines a request, SEEK says
   that plainly. A local backend puts that layer under your control.

@@ -15,31 +15,10 @@ const S = {
   ttsVoices: [], minimal: false, minimalScreenTimer: null, voiceTurn: false,
 };
 
-// Browsers refuse programmatic audio (speechSynthesis AND <audio>) until a real user gesture has
-// happened on the page; SEEK's own speech starts later, from a websocket event, with no gesture of
-// its own. Unlock both engines on the very first tap/click anywhere, once — otherwise voice replies
-// can silently fail to play on a first visit, especially on phones.
-let audioUnlocked = false;
-function unlockAudio() {
-  if (audioUnlocked) return;
-  audioUnlocked = true;
-  try {
-    if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
-    // An <audio> element with no src never actually unlocks anything (play() just rejects
-    // immediately). Playing one real, silent sample through a fresh AudioContext is the standard,
-    // working version of this trick (what libraries like Howler.js use for iOS Safari).
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) {
-      const ctx = new Ctx();
-      const src = ctx.createBufferSource();
-      src.buffer = ctx.createBuffer(1, 1, 22050);
-      src.connect(ctx.destination);
-      src.start(0);
-      ctx.resume?.();
-    }
-  } catch { /* best-effort unlock */ }
-}
-addEventListener('pointerdown', unlockAudio, { once: true });
+// Browsers refuse programmatic audio until a real user gesture has happened on the page; SEEK's own
+// speech starts later, from a websocket event, with no gesture of its own. Unlock the shared audio
+// context (and open the mic stream) on the very first tap anywhere, once — see voice.unlock().
+addEventListener('pointerdown', () => voice.unlock(), { once: true });
 const PRICES = { // USD per million tokens [input, output]; cache reads 0.1x, writes 1.25x input
   'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-fable-5-2': [8, 40], 'claude-fable-5-1': [10, 50],
   'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-4-8': [5, 25],
@@ -622,7 +601,7 @@ function renderSettings() {
     <div class="row"><label>pitch</label><input type="number" step="0.05" data-s="voice.pitch" value="${s.voice.pitch}"></div>
     <div class="row"><label>3D quality</label><select data-s="ui.quality">${['auto', 'high', 'low'].map((o) => `<option ${s.ui.quality === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
     <div class="dim small-note" style="padding:0">${s.voice.engine === 'neural'
-      ? 'Realistic voice streams from SEEK\'s server using Microsoft Edge\'s free neural voices — no key, no account. Falls back to the device voice automatically if the server can\'t reach it.'
+      ? 'Realistic voice streams free from SEEK\'s server (Microsoft Edge neural voices, then a Google British accent if Edge can\'t be reached, then the device voice) — no key, no account. Tap Test voice to check it on this device.'
       : `Voice uses your browser's speech engines${voice.sttSupported ? '' : ' (speech recognition unavailable here: use Chrome or Edge)'}.`}</div></div>
   <div class="card"><h4>PHONE</h4>
     <div class="dim small-note" style="padding:0 0 6px">On your iPhone: open this page in Safari, tap Share, then "Add to Home Screen". SEEK then opens
@@ -638,9 +617,10 @@ function renderSettings() {
 }
 $('#settings').addEventListener('click', async (e) => {
   if (e.target.id === 'voice-test') {
-    toast('Playing a test phrase…', 'info', 2000);
-    voice.speak("This is a test of SEEK's voice. If you can hear this, voice output works.",
-      () => toast('Test finished. If you heard nothing, the problem is audio output on this device/browser, not SEEK\'s chat.', 'info', 7000));
+    voice.unlock(); // this click is a user gesture — make sure audio is unlocked before we try
+    toast('Testing voice…', 'info', 2000);
+    const r = await voice.test();
+    toast(r.detail, r.ok ? 'info' : 'warn', 9000);
     return;
   }
   if (e.target.id !== 'push-toggle') return;
