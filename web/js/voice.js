@@ -32,11 +32,25 @@ export class Voice {
           const r = e.results[i];
           if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript;
         }
-        if (interim) this.onInterim?.(interim);
-        if (final) this.onFinal?.(final.trim());
+        this._heard = true;
+        if (interim) { this._interim = interim; this.onInterim?.(interim); }
+        if (final) { this._interim = final; this._deliver(final.trim()); return; }
+        // Endpointing: iOS Safari often never marks a result final, so treat ~1.4s of no new words
+        // as "done talking" and stop, which makes the browser hand back what it heard.
+        clearTimeout(this._silenceTimer);
+        this._silenceTimer = setTimeout(() => { if (this.listening) this.rec.stop(); }, 1400);
       };
-      this.rec.onend = () => { clearTimeout(this._listenTimeout); this.listening = false; this._stopMeter(); this.onState?.('idle'); };
-      this.rec.onerror = (e) => { clearTimeout(this._listenTimeout); this.listening = false; this._stopMeter(); this.onState?.('error', e.error); };
+      this.rec.onend = () => {
+        this._clearListenTimers(); this.listening = false; this._stopMeter();
+        // Stopped (silence timer, tap, or hard timeout) without a final result: send what we heard.
+        if (!this._delivered && this._interim) this._deliver(this._interim.trim());
+        this.onState?.('idle');
+      };
+      this.rec.onerror = (e) => {
+        this._clearListenTimers(); this.listening = false; this._stopMeter();
+        // "no-speech" / "aborted" just mean nothing was said: go quietly back to idle.
+        this.onState?.(e.error === 'no-speech' || e.error === 'aborted' ? 'idle' : 'error', e.error === 'no-speech' || e.error === 'aborted' ? undefined : e.error);
+      };
     }
     if (this.ttsSupported) speechSynthesis.onvoiceschanged = () => (this.voices = speechSynthesis.getVoices());
     this.voices = this.ttsSupported ? speechSynthesis.getVoices() : [];
@@ -115,56 +129,41 @@ export class Voice {
       if (ctx) { const src = ctx.createBufferSource(); src.buffer = ctx.createBuffer(1, 1, 22050); src.connect(ctx.destination); src.start(0); }
       if (this.ttsSupported) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
     } catch { /* best-effort */ }
-    this._ensureMicStream();
   }
 
   // ---- listening ------------------------------------------------------------
+  _clearListenTimers() { clearTimeout(this._listenTimeout); clearTimeout(this._silenceTimer); clearTimeout(this._noSpeechTimer); }
+  _deliver(text) {
+    if (this._delivered) return; this._delivered = true;
+    this._clearListenTimers();
+    if (this.listening) { try { this.rec.stop(); } catch { /* already stopping */ } }
+    if (text) this.onFinal?.(text);
+  }
+
   async listen() {
     if (!this.sttSupported) { this.onState?.('error', 'Speech recognition is not supported in this browser (use Chrome or Edge).'); return; }
     this.stopSpeaking(); // barge-in: talking over SEEK interrupts it
     if (this.listening) { this.rec.stop(); return; }
     try {
+      this._heard = false; this._delivered = false; this._interim = '';
+      this._clearListenTimers();
       this.rec.start(); this.listening = true; this.onState?.('listening'); this._startMeter();
-      // Safety net: some mobile browsers (notably iOS Safari) don't reliably fire `onend` on
-      // silence, leaving the mic stuck "listening" forever. Force a stop after a while.
-      clearTimeout(this._listenTimeout);
-      this._listenTimeout = setTimeout(() => { if (this.listening) this.rec.stop(); }, 12000);
-    } catch (e) { this.onState?.('error', String(e)); }
+      // Safety nets: iOS Safari doesn't reliably end recognition on its own, which left the mic
+      // "listening" forever. Give up if nobody says anything for 7s, and never listen past 20s.
+      this._noSpeechTimer = setTimeout(() => { if (this.listening && !this._heard) this.rec.stop(); }, 7000);
+      this._listenTimeout = setTimeout(() => { if (this.listening) this.rec.stop(); }, 20000);
+    } catch (e) { this.listening = false; this.onState?.('error', String(e)); }
   }
   stopListening() { if (this.listening) this.rec.stop(); }
 
-  // A microphone stream kept open for the page's life. Not for the meter: on iOS, an active input
-  // (recording) session is what makes the audio session ignore the hardware silent switch, so
-  // without it SEEK's voice is muted whenever the phone's ringer switch is off.
-  async _ensureMicStream() {
-    if (this._micStream?.active) return this._micStream;
-    try { this._micStream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { this._micStream = null; }
-    return this._micStream;
+  // The orb's level while listening is a gentle synthetic pulse. We deliberately do NOT open a second
+  // microphone stream (getUserMedia) next to SpeechRecognition: on iOS Safari the two compete for the
+  // mic and recognition then never returns a result.
+  _startMeter() {
+    clearInterval(this._meterTimer);
+    this._meterTimer = setInterval(() => this.onLevel?.(0.2 + Math.random() * 0.35), 120);
   }
-
-  async _startMeter() {
-    try {
-      const stream = await this._ensureMicStream();
-      const ctx = this._ctx();
-      if (!stream || !ctx) return;
-      const src = ctx.createMediaStreamSource(stream);
-      this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 512; src.connect(this.analyser);
-      const buf = new Uint8Array(this.analyser.fftSize);
-      const tick = () => {
-        if (!this.analyser) return;
-        this.analyser.getByteTimeDomainData(buf);
-        let sum = 0; for (const v of buf) { const x = (v - 128) / 128; sum += x * x; }
-        this.onLevel?.(Math.min(1, Math.sqrt(sum / buf.length) * 4));
-        this.meterRaf = requestAnimationFrame(tick);
-      };
-      tick();
-    } catch { /* mic meter is cosmetic */ }
-  }
-  _stopMeter() {
-    cancelAnimationFrame(this.meterRaf);
-    this.analyser?.disconnect?.(); this.analyser = null; // keep the context + mic stream alive
-  }
+  _stopMeter() { clearInterval(this._meterTimer); }
 
   pickVoice() {
     const vs = this.voices || [];
