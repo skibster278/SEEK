@@ -12,7 +12,7 @@ const S = {
   token: '', tasks: new Map(), current: null, settings: {}, backends: [], machines: [], tools: [], vault: [],
   taskState: {}, voiceState: 'idle', stream: null, thinkEl: null, chips: new Map(), acts: new Map(),
   lastAssistant: {}, screenMachine: 'browser', pendingAttachments: [], evalsCache: [], pushStatus: 'checking',
-  ttsVoices: [], minimal: false, minimalScreenTimer: null,
+  ttsVoices: [], minimal: false, minimalScreenTimer: null, voiceTurn: false,
 };
 
 // Browsers refuse programmatic audio (speechSynthesis AND <audio>) until a real user gesture has
@@ -91,7 +91,7 @@ addEventListener('resize', placeCore);
 
 const voice = new Voice({
   onInterim: (t) => { $('#input').value = t; autosize(); },
-  onFinal: (t) => { $('#input').value = t; send(); },
+  onFinal: (t) => { $('#input').value = t; S.voiceTurn = true; send(); },
   onLevel: (v) => core.setAudioLevel(v),
   getToken: () => S.token,
   onState: (st, err) => {
@@ -173,9 +173,9 @@ function handle(ev) {
 function runFinished(tid, status) {
   if (tid !== S.current || status !== 'idle') return;
   const text = S.lastAssistant[tid];
-  const convo = $('#convo').checked; // off by default: avoids SEEK's own voice re-triggering the mic in a loop
+  const convo = S.voiceTurn; // keep the back-and-forth going only when the user actually used voice
   if (text && S.settings.voice?.tts !== false) {
-    voice.speak(text, () => { if (convo) setTimeout(() => voice.listen(), 250); });
+    voice.speak(text, () => { if (convo) setTimeout(() => voice.listen(), 400); });
   } else if (convo) voice.listen();
   addRating(tid);
 }
@@ -303,7 +303,7 @@ function setRunning() {
 }
 function welcome() {
   T().innerHTML = `<div id="welcome"><div class="hello">SEEK online.</div><div class="sub">Ask anything, hand me a multi-step job, or talk to me with the mic. I'll show my plan, actions and screens as I work, and you can interrupt at any time.</div><div class="chips">${EXAMPLES.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>`;
-  $$('.chip').forEach((c) => (c.onclick = () => { $('#input').value = c.textContent; send(); }));
+  $$('.chip').forEach((c) => (c.onclick = () => { $('#input').value = c.textContent; S.voiceTurn = false; send(); }));
 }
 async function newTask() { const t = await post('/api/tasks', { title: 'New task' }); S.tasks.set(t.id, t); await selectTask(t.id); $('#input').focus(); return t; }
 $('#new-task').onclick = () => { selectTask(null); $('#input').focus(); };
@@ -312,8 +312,8 @@ $('#new-task').onclick = () => { selectTask(null); $('#input').focus(); };
 const input = $('#input');
 function autosize() { input.style.height = 'auto'; input.style.height = Math.min(180, input.scrollHeight) + 'px'; }
 input.addEventListener('input', autosize);
-input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-$('#send').onclick = send;
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); S.voiceTurn = false; send(); } });
+$('#send').onclick = () => { S.voiceTurn = false; send(); };
 $('#stop').onclick = () => S.current && post(`/api/tasks/${S.current}/stop`);
 async function send() {
   const text = input.value.trim(); if (!text && !S.pendingAttachments.length) return;
@@ -609,7 +609,8 @@ function renderSettings() {
     <div class="row"><label>code timeout (s)</label><input type="number" data-s="code.timeout_s" value="${s.code.timeout_s}"></div>
     <div class="row"><label>search provider</label><select data-s="search.provider"><option ${s.search.provider === 'duckduckgo' ? 'selected' : ''}>duckduckgo</option><option ${s.search.provider === 'brave' ? 'selected' : ''}>brave</option></select></div></div>
   <div class="card"><h4>VOICE & DISPLAY</h4>
-    <div class="row"><label class="toggle"><input type="checkbox" data-s="voice.tts" ${s.voice.tts !== false ? 'checked' : ''}> speak replies out loud</label></div>
+    <div class="row"><label class="toggle"><input type="checkbox" data-s="voice.tts" ${s.voice.tts !== false ? 'checked' : ''}> speak replies out loud</label>
+      <button class="btn small" id="voice-test" style="margin-left:auto">🔊 Test voice</button></div>
     <div class="row"><label>voice engine</label><select data-s="voice.engine">
       <option value="browser" ${s.voice.engine !== 'neural' ? 'selected' : ''}>device (instant, offline, robotic)</option>
       <option value="neural" ${s.voice.engine === 'neural' ? 'selected' : ''}>realistic (free, needs network)</option>
@@ -636,6 +637,12 @@ function renderSettings() {
   <div class="dim small-note" style="padding:4px 2px">SEEK v${esc(S.version || '?')} — check this after a deploy to confirm the live site updated.</div>`;
 }
 $('#settings').addEventListener('click', async (e) => {
+  if (e.target.id === 'voice-test') {
+    toast('Playing a test phrase…', 'info', 2000);
+    voice.speak("This is a test of SEEK's voice. If you can hear this, voice output works.",
+      () => toast('Test finished. If you heard nothing, the problem is audio output on this device/browser, not SEEK\'s chat.', 'info', 7000));
+    return;
+  }
   if (e.target.id !== 'push-toggle') return;
   if (S.pushStatus === 'on') { await disablePush(api); S.pushStatus = 'off'; }
   else {
