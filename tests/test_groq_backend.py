@@ -64,6 +64,9 @@ async def chat_completions(request: Request):
     if auth != "Bearer test-key":
         return StreamingResponse(iter(['data: {"error":"unauthorized"}\n\n']), media_type="text/event-stream",
                                   status_code=401)
+    if body.get("model") == "limited-model":
+        return StreamingResponse(iter(['data: {"error":{"message":"tpm limit"}}\n\n']), media_type="text/event-stream",
+                                  status_code=429, headers={"retry-after": "7"})
     last_text = body["messages"][-1].get("content", "")
     if "TRIGGER_429" in last_text:
         return StreamingResponse(iter(['data: {"error":{"message":"rate limit exceeded"}}\n\n']),
@@ -211,3 +214,54 @@ async def test_missing_api_key_raises_backend_error(monkeypatch):
     b = GroqBackend()
     with pytest.raises(BackendError):
         await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], [], _Sink(), asyncio.Event())
+
+
+async def test_rate_limited_model_falls_back_to_next(fake_api, monkeypatch):
+    from seek.models import groq_backend
+    CALLS.clear(); groq_backend._cooldown.clear()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    b = GroqBackend(model="limited-model", base_url=fake_api)
+    b.fallback_models = ["spare-model"]
+    r = await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}], [], _Sink(), asyncio.Event())
+    assert r.content == [{"type": "text", "text": "OK"}] and r.model == "spare-model"
+    assert [c["body"]["model"] for c in CALLS] == ["limited-model", "spare-model"]
+    # the limited model now cools down for the server's retry-after (7s), so it is skipped
+    CALLS.clear()
+    await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}], [], _Sink(), asyncio.Event())
+    assert [c["body"]["model"] for c in CALLS] == ["spare-model"]
+    groq_backend._cooldown.clear()
+
+
+async def test_all_models_limited_raises_retryable_with_retry_after(fake_api, monkeypatch):
+    from seek.models import groq_backend
+    groq_backend._cooldown.clear()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    b = GroqBackend(model="limited-model", base_url=fake_api)
+    b.fallback_models = []
+    with pytest.raises(BackendError) as e:
+        await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], [], _Sink(), asyncio.Event())
+    assert e.value.retryable and e.value.retry_after == 7.0
+    groq_backend._cooldown.clear()
+
+
+def test_lean_tools_drop_heavy_ones_but_keep_unknown():
+    from seek.models.groq_backend import LEAN_DROP
+    assert "desktop_click" in LEAN_DROP and "browser_open" not in LEAN_DROP and "search_web" not in LEAN_DROP
+
+
+def test_compact_openai_trims_and_keeps_tool_pairs():
+    from seek.models.groq_backend import compact_openai
+    msgs = [{"role": "system", "content": "sys"}]
+    for i in range(6):
+        msgs += [{"role": "user", "content": f"q{i} " + "x" * 3000},
+                 {"role": "assistant", "content": None, "tool_calls": [{"id": f"c{i}", "type": "function", "function": {"name": "t", "arguments": "{}"}}]},
+                 {"role": "tool", "tool_call_id": f"c{i}", "content": "y" * 9000},
+                 {"role": "assistant", "content": f"a{i}"}]
+    out = compact_openai(msgs, max_chars=14000)
+    assert out[0]["role"] == "system"
+    assert out[-1]["content"] == "a5" and out[1]["role"] == "user"
+    assert sum(len(m.get("content") or "") for m in out[1:]) <= 14000
+    # every tool message follows an assistant message that made the matching call
+    for i, m in enumerate(out):
+        if m["role"] == "tool":
+            assert out[i - 1]["tool_calls"][0]["id"] == m["tool_call_id"]

@@ -115,7 +115,15 @@
   </aside>
 </main>
 
-<div id="minimal-screen-overlay" hidden><img id="minimal-screen-img" alt=""></div>
+<div id="minimal-screen-overlay" hidden>
+  <div class="mso-head"><span class="mso-dot"></span><span class="mso-title" id="mso-title">SCREEN</span>
+    <button type="button" id="mso-close" aria-label="Close screen">✕</button></div>
+  <div class="mso-view"><img id="minimal-screen-img" alt=""><div class="mso-scan"></div></div>
+  <form class="mso-bar" id="mso-form" autocomplete="off">
+    <input id="mso-url" type="text" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="search or type a URL">
+    <button type="submit">GO</button>
+  </form>
+</div>
 
 <div id="approvals"></div>
 <div id="toasts"></div>

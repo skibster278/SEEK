@@ -7,7 +7,7 @@
 // (the old behaviour) meant a deployed update didn't reach an installed Home-Screen app until a
 // second load, or sometimes not at all — so fixes appeared not to take effect. Bump CACHE on any
 // change here so the activate step purges the previous one.
-const CACHE = "seek-shell-v6";
+const CACHE = "seek-shell-v7";
 const SHELL = [
   "/", "/index.html", "/css/seek.css", "/manifest.webmanifest",
   "/js/app.js", "/js/core3d.js", "/js/voice.js", "/js/render.js", "/js/push.js",

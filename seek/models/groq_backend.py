@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 
 import httpx2 as httpx
@@ -21,6 +22,70 @@ from .base import Backend, BackendError, TurnResult
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
+
+# Groq's free tier rate-limits per model (requests AND tokens per minute, ~6-12k TPM), so when one
+# model is limited another usually still has room. Tried in order after the selected model.
+FALLBACK_MODELS = ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant"]
+
+# Every request re-sends the system prompt + all tool schemas + history, which on a ~8k-tokens/min
+# free tier means a single agent step can use most of the minute. The lean set keeps what a
+# voice-first assistant needs (browser, search, code, memory, files) and drops the rest (desktop
+# control, shells, sub-tasks, screenshots the text-only model can't see) — about 2k tokens saved
+# per request. Turn off with groq.lean_tools = false.
+LEAN_DROP = {
+    "desktop_click", "desktop_drag", "desktop_key", "desktop_screenshot", "desktop_scroll", "desktop_type",
+    "machine_shell", "list_machines", "run_shell", "spawn_subtask", "type_secret", "show_visual",
+    "browser_screenshot", "browser_key", "browser_back", "memory_delete", "memory_update",
+    "edit_file", "list_files", "search_public_reference",
+}
+
+_cooldown: dict[tuple[str, str], float] = {}  # (base_url, model) -> monotonic time it is usable again
+
+
+class _RateLimited(Exception):
+    def __init__(self, wait: float, detail: str):
+        super().__init__(detail)
+        self.wait, self.detail = wait, detail
+
+
+def _msg_chars(m: dict) -> int:
+    n = len(m.get("content") or "")
+    for c in m.get("tool_calls") or []:
+        n += len(c["function"]["arguments"]) + len(c["function"]["name"])
+    return n
+
+
+def compact_openai(msgs: list[dict], max_chars: int = 14000, tool_cap: int = 1500) -> list[dict]:
+    """Shrink a chat history so each request stays small: clip old tool outputs, then drop the
+    oldest turns (whole user turns first, then whole assistant+tool groups) while keeping the
+    system prompt, the latest user message, and every tool call paired with its result."""
+    msgs = [dict(m) for m in msgs]
+    head = [m for m in msgs if m["role"] == "system"]
+    body = [m for m in msgs if m["role"] != "system"]
+    last_assistant = max((i for i, m in enumerate(body) if m["role"] == "assistant"), default=-1)
+    for i, m in enumerate(body):
+        if m["role"] == "tool":
+            cap = 4000 if i > last_assistant else tool_cap  # the freshest observation gets more room
+            c = m.get("content") or ""
+            if len(c) > cap:
+                m["content"] = c[:cap] + f"\n…[{len(c) - cap} chars trimmed]"
+    total = lambda: sum(_msg_chars(m) for m in body)  # noqa: E731
+    while total() > max_chars:
+        users = [i for i, m in enumerate(body) if m["role"] == "user"]
+        if len(users) > 1:  # drop the oldest whole user turn
+            body = body[users[1]:]
+            continue
+        # one long turn: drop the oldest assistant(+tool results) group after the opening user msg
+        j = next((i for i, m in enumerate(body) if i > 0 and m["role"] == "assistant"), None)
+        if j is None:
+            break
+        k = j + 1
+        while k < len(body) and body[k]["role"] == "tool":
+            k += 1
+        if k >= len(body):  # that group is the latest one: keep it
+            break
+        body = body[:j] + body[k:]
+    return head + body
 
 
 def to_openai(system: str, messages: list[dict]) -> list[dict]:
@@ -66,6 +131,7 @@ class GroqBackend(Backend):
     def __init__(self, model: str | None = None, base_url: str | None = None):
         super().__init__(model or settings.get("groq.model", DEFAULT_MODEL))
         self.base_url = (base_url or settings.get("groq.base_url", DEFAULT_BASE_URL)).rstrip("/")
+        self.fallback_models: list[str] = list(FALLBACK_MODELS) if "groq.com" in self.base_url else []
 
     @property
     def label(self) -> str:
@@ -80,13 +146,38 @@ class GroqBackend(Backend):
             return True, "credentials found"
         return False, "No GROQ_API_KEY set. Get a free key at console.groq.com, no card needed."
 
+    def _chain(self) -> list[str]:
+        models = [self.model] + [m for m in self.fallback_models if m != self.model]
+        if len(models) == 1:
+            return models
+        now = time.monotonic()
+        ready = [m for m in models if _cooldown.get((self.base_url, m), 0) <= now]
+        if ready:
+            return ready
+        wait = min(_cooldown[(self.base_url, m)] for m in models) - now
+        raise BackendError("Groq free-tier rate limit hit on every model — waiting for one to free up.",
+                           retryable=True, retry_after=max(1.0, wait))
+
     async def turn(self, system, messages, tools, sink, cancel) -> TurnResult:
         key = self._api_key()
         if not key:
             raise BackendError("No GROQ_API_KEY set. Get a free key at console.groq.com.")
+        waits, detail = [], ""
+        for model in self._chain():
+            try:
+                return await self._turn_once(model, key, system, messages, tools, sink, cancel)
+            except _RateLimited as rl:  # this model is limited right now: try the next one
+                _cooldown[(self.base_url, model)] = time.monotonic() + rl.wait
+                waits.append(rl.wait); detail = rl.detail
+        raise BackendError(f"Groq free-tier rate limit hit. {detail}", retryable=True,
+                           retry_after=min(waits) if waits else None)
+
+    async def _turn_once(self, model, key, system, messages, tools, sink, cancel) -> TurnResult:
+        if tools and settings.get("groq.lean_tools", True):
+            tools = [t for t in tools if t.name not in LEAN_DROP]
         body = {
-            "model": self.model,
-            "messages": to_openai(system, messages),
+            "model": model,
+            "messages": compact_openai(to_openai(system, messages), int(settings.get("groq.history_chars", 14000))),
             "stream": True,
             "stream_options": {"include_usage": True},
         }
@@ -102,19 +193,19 @@ class GroqBackend(Backend):
                 async with c.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=headers) as r:
                     if r.status_code >= 400:
                         body_text = (await r.aread()).decode()[:300]
-                        # 429 (rate limit) and 5xx (transient server trouble) are worth retrying —
-                        # the agent loop already backs off and retries on retryable=True. A free
-                        # tier's rate limit resets quickly, so a flat "Groq error 429" otherwise
-                        # surfaces to the user as a hard failure for something that clears itself
-                        # within seconds.
-                        retryable = r.status_code == 429 or r.status_code >= 500
-                        msg = f"Groq error {r.status_code}: {body_text}"
-                        if r.status_code == 429:
-                            msg = f"Groq free-tier rate limit hit. {body_text}"
-                        raise BackendError(msg, retryable=retryable)
+                        # 429 (rate limit) / 413 (request too big for this model's per-minute token
+                        # budget): this model is unusable right now — `turn` moves on to the next
+                        # one, honoring retry-after. 5xx is transient server trouble: retryable.
+                        if r.status_code in (429, 413):
+                            try:
+                                wait = float(r.headers.get("retry-after", 20))
+                            except ValueError:
+                                wait = 20.0
+                            raise _RateLimited(min(max(wait, 2.0), 90.0), body_text)
+                        raise BackendError(f"Groq error {r.status_code}: {body_text}", retryable=r.status_code >= 500)
                     async for line in r.aiter_lines():
                         if cancel.is_set():
-                            return TurnResult([], "cancelled", model=self.model)
+                            return TurnResult([], "cancelled", model=model)
                         if not line.startswith("data: "):
                             continue
                         payload = line[len("data: "):].strip()
@@ -150,4 +241,4 @@ class GroqBackend(Backend):
             except json.JSONDecodeError:
                 args = {"_raw": slot["args"]}
             content.append({"type": "tool_use", "id": slot["id"], "name": slot["name"], "input": args})
-        return TurnResult(content, "tool_use" if calls else "end_turn", usage, self.model)
+        return TurnResult(content, "tool_use" if calls else "end_turn", usage, model)

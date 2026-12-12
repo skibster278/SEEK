@@ -288,11 +288,35 @@ body.minimal #mic { width: 76px; height: 76px; background: rgba(54,224,255,.12);
 body.minimal #mic svg { width: 32px; height: 32px; }
 body.minimal #topbar { justify-content: space-between; } /* logo left, menu+stop right, with .engine/.state-pill gone */
 
-/* floating preview of what SEEK's browser/screen is doing, shown only while something is happening
-   — minimal mode hides the full Screen tab, so without this there would be no visual sign at all
-   that a browser window opened */
-#minimal-screen-overlay { position: fixed; z-index: 6; right: 18px; bottom: 110px; width: min(38vw, 360px);
-  border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; background: #000;
-  box-shadow: 0 10px 40px rgba(0,0,0,.6), 0 0 24px rgba(54,224,255,.2); transition: opacity .3s; }
-#minimal-screen-overlay img { display: block; width: 100%; height: auto; }
-@media (max-width: 480px) { #minimal-screen-overlay { right: 10px; bottom: 150px; width: min(60vw, 280px); } }
+/* floating HUD panel for SEEK's browser/screen, shown in voice mode only while it is being used:
+   a live frame plus a search bar, styled like the orb (cyan glow, corner brackets, scan line, and a
+   thin tether line reaching toward the core). Stays until closed or idle for a while. */
+#minimal-screen-overlay { position: fixed; z-index: 6; right: 12px; top: 84px; width: min(60vw, 340px);
+  background: rgba(4,12,20,.82); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--line-strong); border-radius: 12px; padding: 8px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.6), 0 0 26px rgba(54,224,255,.25), inset 0 0 18px rgba(54,224,255,.06);
+  animation: mso-in .35s ease-out; }
+#minimal-screen-overlay[hidden] { display: none; }
+@keyframes mso-in { from { opacity: 0; transform: translateX(22px) scale(.96); } }
+/* corner brackets */
+#minimal-screen-overlay::before, #minimal-screen-overlay::after { content: ""; position: absolute; width: 16px; height: 16px; pointer-events: none;
+  border: 2px solid var(--accent); filter: drop-shadow(0 0 4px var(--accent)); }
+#minimal-screen-overlay::before { top: -4px; left: -4px; border-right: 0; border-bottom: 0; border-top-left-radius: 8px; }
+#minimal-screen-overlay::after { bottom: -4px; right: -4px; border-left: 0; border-top: 0; border-bottom-right-radius: 8px; }
+.mso-head { display: flex; align-items: center; gap: 7px; padding: 0 2px 6px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .2em; color: var(--accent); }
+.mso-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 1.6s infinite; }
+.mso-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); letter-spacing: .12em; text-transform: uppercase; }
+#mso-close { background: none; border: 1px solid var(--line); color: var(--dim); width: 24px; height: 24px; border-radius: 50%; cursor: pointer; font-size: 12px; line-height: 1; }
+.mso-view { position: relative; border-radius: 8px; overflow: hidden; background: #000; border: 1px solid var(--line); }
+#minimal-screen-overlay img { display: block; width: 100%; height: auto; min-height: 90px; }
+.mso-scan { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, transparent 0, rgba(54,224,255,.10) 50%, transparent 100%); height: 30%; animation: mso-scan 3.2s linear infinite; }
+@keyframes mso-scan { from { transform: translateY(-100%); } to { transform: translateY(380%); } }
+.mso-bar { display: flex; gap: 6px; margin-top: 8px; }
+.mso-bar input { flex: 1; min-width: 0; border-radius: 18px; padding: 7px 12px; font-size: 16px; }
+.mso-bar button { background: rgba(54,224,255,.14); border: 1px solid var(--accent); color: #eafcff; border-radius: 18px; padding: 0 12px;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .12em; cursor: pointer; }
+/* tether line from the panel toward the orb */
+.mso-head::before { content: ""; position: absolute; right: 100%; top: 22px; width: 38px; height: 1px; margin-right: 8px;
+  background: linear-gradient(90deg, transparent, var(--accent)); opacity: .55; }
+@media (max-width: 480px) { #minimal-screen-overlay { right: 8px; top: 76px; width: min(64vw, 290px); } }

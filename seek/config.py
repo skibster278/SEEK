@@ -40,6 +40,7 @@ DEFAULTS: dict[str, Any] = {
         # pointed at via base_url). The API key itself comes from GROQ_API_KEY, never here.
         "base_url": "https://api.groq.com/openai/v1",
         "model": "openai/gpt-oss-20b",
+        "lean_tools": True,  # send a trimmed tool set: saves ~2k tokens/request on the free tier
     },
     "agent": {
         "max_steps": 40,  # model turns per user message before SEEK stops and reports

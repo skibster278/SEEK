@@ -32,9 +32,10 @@ class StreamSink(Protocol):
 class BackendError(RuntimeError):
     """A failure the user should see in plain language (bad credentials, model offline...)."""
 
-    def __init__(self, message: str, retryable: bool = False):
+    def __init__(self, message: str, retryable: bool = False, retry_after: float | None = None):
         super().__init__(message)
         self.retryable = retryable
+        self.retry_after = retry_after  # seconds the provider asked us to wait, if known
 
 
 class Backend:

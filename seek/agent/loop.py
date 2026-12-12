@@ -162,8 +162,9 @@ class Agent:
             except BackendError as e:
                 if not e.retryable or attempt == 3:
                     raise
-                bus.publish("notice", self.task_id, level="warn", text=f"{e} Retrying in {delay:.0f}s…")
-                await asyncio.sleep(delay)
+                wait = min(max(delay, e.retry_after or 0), 25)
+                bus.publish("notice", self.task_id, level="warn", text=f"{e} Retrying in {wait:.0f}s…")
+                await asyncio.sleep(wait)
                 delay *= 2
         raise BackendError("unreachable")
 

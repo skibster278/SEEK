@@ -383,7 +383,7 @@ function showScreen(ev) {
   $('#screen-empty').style.display = 'none';
   if (ev.url && document.activeElement !== $('#screen-url')) $('#screen-url').value = ev.url;
   if (ev.task_id && activeTab() !== 'screen') $('[data-tab=screen]').classList.add('badge');
-  if (S.minimal) minimalScreenShow(ev.image);
+  if (S.minimal) minimalScreenShow(ev);
 }
 
 // ---------------------------------------------------------------- minimal (voice-only) mode
@@ -397,12 +397,42 @@ function setMinimal(on) {
   if (!on) { $('#minimal-screen-overlay').hidden = true; clearTimeout(S.minimalScreenTimer); }
   placeCore(); setTimeout(placeCore, 50);
 }
-function minimalScreenShow(image) {
-  $('#minimal-screen-img').src = `data:image/jpeg;base64,${image}`;
+// Floating screen panel (voice mode): shows the live frame + a search bar. Stays up until closed,
+// or until it has been idle for a while; once closed, it stays away for 30s so it doesn't nag.
+function minimalScreenShow(ev) {
+  if (Date.now() < (S.msoClosedUntil || 0)) return;
+  const img = $('#minimal-screen-img');
+  img.src = `data:image/jpeg;base64,${ev.image}`; img.dataset.w = ev.width; img.dataset.h = ev.height;
+  if (ev.url) {
+    S.msoUrl = ev.url;
+    try { $('#mso-title').textContent = new URL(ev.url).hostname.replace(/^www\./, ''); } catch { $('#mso-title').textContent = 'SCREEN'; }
+    if (document.activeElement !== $('#mso-url')) $('#mso-url').value = '';
+  }
   $('#minimal-screen-overlay').hidden = false;
   clearTimeout(S.minimalScreenTimer);
-  S.minimalScreenTimer = setTimeout(() => { $('#minimal-screen-overlay').hidden = true; }, 6000);
+  S.minimalScreenTimer = setTimeout(() => { $('#minimal-screen-overlay').hidden = true; }, 60000);
 }
+$('#mso-close').onclick = () => {
+  $('#minimal-screen-overlay').hidden = true; clearTimeout(S.minimalScreenTimer); S.msoClosedUntil = Date.now() + 30000;
+};
+// Turn what was typed into a page: a URL goes there directly, anything else becomes a search on
+// the site you're already on (YouTube search when on YouTube, otherwise DuckDuckGo).
+$('#mso-form').onsubmit = (e) => {
+  e.preventDefault();
+  const q = $('#mso-url').value.trim(); if (!q) return;
+  let url;
+  if (/^https?:\/\//i.test(q)) url = q;
+  else if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(q) && !/\s/.test(q)) url = `https://${q}`;
+  else if (/youtube\.com/i.test(S.msoUrl || '')) url = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+  else url = `https://duckduckgo.com/?q=${encodeURIComponent(q)}`;
+  screenInput({ action: 'goto', url });
+  $('#mso-url').value = ''; $('#mso-url').blur();
+};
+// Tap the frame to click that spot on the page (same mapping as the Screen tab).
+$('#minimal-screen-img').onclick = (e) => {
+  const img = e.target, w = +img.dataset.w || img.naturalWidth, hh = +img.dataset.h || img.naturalHeight;
+  screenInput({ action: 'click', x: Math.round((e.offsetX / img.clientWidth) * w), y: Math.round((e.offsetY / img.clientHeight) * hh) });
+};
 $('#minimal-toggle').onclick = async () => {
   setMinimal(!S.minimal);
   S.settings = await patch('/api/settings', { ui: { minimal: S.minimal } });
