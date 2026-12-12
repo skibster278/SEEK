@@ -128,7 +128,7 @@ function handle(ev) {
       if (ev.role === 'assistant') S.lastAssistant[ev.task_id] = ev.text;
       if (mine) { if (ev.role === 'assistant') finalizeStream(ev.text); else addMessage('user', ev.text, ev.memories); }
       break;
-    case 'token': if (mine) streamToken(ev.text); break;
+    case 'token': if (mine) { streamToken(ev.text); speakStreamFeed(ev.text); } break;
     case 'thinking': if (mine) streamThinking(ev.text); break;
     case 'tool.start': toolStart(ev, mine); break;
     case 'tool.end': toolEnd(ev, mine); break;
@@ -151,13 +151,23 @@ function handle(ev) {
   }
 }
 
+// Speak the reply as it is written: sentences go to the voice the moment they complete, so the first
+// words are heard about a second after the model starts instead of after it finishes.
+function speakStreamFeed(text) {
+  if (S.settings.voice?.tts === false || !voice.streamingSpeech) return;
+  if (!voice._sq && !voice._sqInterrupted) voice.streamStart();
+  voice.streamFeed(text);
+}
 function runFinished(tid, status) {
   if (tid !== S.current || status !== 'idle') return;
   const text = S.lastAssistant[tid];
   const convo = S.voiceTurn; // keep the back-and-forth going only when the user actually used voice
-  if (text && S.settings.voice?.tts !== false) {
-    voice.speak(text, () => { if (convo) setTimeout(() => voice.listen(), 400); });
-  } else if (convo) voice.listen();
+  const relisten = () => { if (convo) setTimeout(() => voice.listen(), 400); };
+  if (S.settings.voice?.tts === false) { if (convo) voice.listen(); }
+  else if (voice._sq && voice.streamed) voice.streamEnd(relisten);          // already speaking as it streamed
+  else if (voice._sqInterrupted) { /* the user talked over it: stay quiet */ }
+  else if (text) { voice.stopSpeaking(); voice.speak(text, relisten); }     // nothing streamed: speak it whole
+  else if (convo) voice.listen();
   addRating(tid);
 }
 
@@ -298,7 +308,7 @@ $('#send').onclick = () => { S.voiceTurn = false; send(); };
 $('#stop').onclick = () => S.current && post(`/api/tasks/${S.current}/stop`);
 async function send() {
   const text = input.value.trim(); if (!text && !S.pendingAttachments.length) return;
-  voice.stopSpeaking();
+  voice.stopSpeaking(); voice._sqInterrupted = false; // a new message starts a fresh spoken reply
   input.value = ''; autosize();
   try {
     if (!S.current) await newTask();

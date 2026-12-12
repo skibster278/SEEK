@@ -98,13 +98,16 @@ async def _google(text: str, voice: str, rate: float, pitch: float) -> bytes:
     parts = _chunks(text, _GTTS_MAX)
     out = bytearray()
     async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=6), headers={"User-Agent": _UA}) as c:
-        for i, part in enumerate(parts):
+        async def one(i: int, part: str) -> bytes:
             r = await c.get("https://translate.google.com/translate_tts", params={
                 "ie": "UTF-8", "q": part, "tl": lang, "client": "tw-ob",
                 "idx": i, "total": len(parts), "textlen": len(part),
             })
             r.raise_for_status()
-            out += r.content
+            return r.content
+        # fetched in parallel (order preserved by gather): a long reply no longer pays per-chunk latency
+        for piece in await asyncio.gather(*(one(i, p) for i, p in enumerate(parts))):
+            out += piece
     if not out:
         raise RuntimeError("google tts returned no audio")
     return bytes(out)
@@ -129,7 +132,7 @@ async def synthesize(text: str, voice: str | None = None, rate: float = 1.0, pit
     errors = []
     for name, fn in order:
         try:
-            audio = await asyncio.wait_for(fn(text, voice, rate, pitch), timeout=22)
+            audio = await asyncio.wait_for(fn(text, voice, rate, pitch), timeout=(6 if name == "edge" else 22))
             if audio:
                 return audio
             errors.append(f"{name}: empty")

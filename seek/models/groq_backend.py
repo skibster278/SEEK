@@ -28,12 +28,12 @@ DEFAULT_MODEL = "openai/gpt-oss-20b"
 # Fireworks instead. Catalogs churn fast, so model ids are tried in order, any the account can't
 # serve (404) are skipped, and if none work SEEK asks the provider's /models list what the key can use.
 FIREWORKS_BASE_URL = "https://api.fireworks.ai/inference/v1"
-FIREWORKS_MODELS = [  # verified to answer with tool calls on a live account; best first
-    "accounts/fireworks/models/kimi-k3",
-    "accounts/fireworks/models/deepseek-v4p1-flash",
+FIREWORKS_MODELS = [  # verified live with tool calls; ordered fastest-first (voice wants instant replies)
+    "accounts/fireworks/models/deepseek-v4p1-flash",  # ~0.6-0.9s to first token
+    "accounts/fireworks/models/minimax-m3",           # ~0.9s
+    "accounts/fireworks/models/glm-5p3-flash",        # ~1.0-1.2s
+    "accounts/fireworks/models/kimi-k3",              # smartest, but ~2-2.5s to first token
     "accounts/fireworks/models/glm-5p3",
-    "accounts/fireworks/models/minimax-m3",
-    "accounts/fireworks/models/glm-5p3-flash",
     "accounts/fireworks/models/qwen3p8-max",
 ]
 

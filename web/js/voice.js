@@ -35,10 +35,10 @@ export class Voice {
         this._heard = true;
         if (interim) { this._interim = interim; this.onInterim?.(interim); }
         if (final) { this._interim = final; this._deliver(final.trim()); return; }
-        // Endpointing: iOS Safari often never marks a result final, so treat ~1.4s of no new words
+        // Endpointing: iOS Safari often never marks a result final, so treat ~1s of no new words
         // as "done talking" and stop, which makes the browser hand back what it heard.
         clearTimeout(this._silenceTimer);
-        this._silenceTimer = setTimeout(() => { if (this.listening) this.rec.stop(); }, 1400);
+        this._silenceTimer = setTimeout(() => { if (this.listening) this.rec.stop(); }, 1000);
       };
       this.rec.onend = () => {
         this._clearListenTimers(); this.listening = false; this._stopMeter();
@@ -216,7 +216,7 @@ export class Voice {
 
   // Play an MP3 ArrayBuffer through the persistent <audio> element — the reliable iOS path.
   // Resolves when playback ends. Rejects if the element refuses to play (no gesture / locked).
-  async _playElement(arrayBuffer) {
+  async _playElement(arrayBuffer, quiet = false) {
     const el = this.audioEl;
     if (!el) throw new Error('no <audio> element');
     const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
@@ -224,8 +224,8 @@ export class Voice {
     return new Promise((resolve, reject) => {
       let settled = false;
       const cleanup = () => { clearTimeout(this._playTimeout); cancelAnimationFrame(this._neuralRaf); try { URL.revokeObjectURL(url); } catch { /* ignore */ } };
-      const done = () => { if (settled) return; settled = true; cleanup(); this.speaking = false; this.onState?.('idle'); resolve(); };
-      const fail = (err) => { if (settled) return; settled = true; cleanup(); this.speaking = false; reject(err instanceof Error ? err : new Error(String(err))); };
+      const done = () => { if (settled) return; settled = true; cleanup(); if (!quiet) { this.speaking = false; this.onState?.('idle'); } resolve(); };
+      const fail = (err) => { if (settled) return; settled = true; cleanup(); if (!quiet) this.speaking = false; reject(err instanceof Error ? err : new Error(String(err))); };
       el.onended = () => done();
       el.onerror = () => fail(new Error('<audio> playback error'));
       el.src = url;
@@ -242,7 +242,7 @@ export class Voice {
   }
 
   // Fallback: decode and play through the Web Audio API (shared, unlocked AudioContext).
-  async _playBuffer(arrayBuffer) {
+  async _playBuffer(arrayBuffer, quiet = false) {
     const ctx = await this._resume();
     if (!ctx) throw new Error('no AudioContext');
     return new Promise((resolve, reject) => {
@@ -250,8 +250,8 @@ export class Voice {
       const done = (err) => {
         if (settled) return; settled = true;
         clearTimeout(this._playTimeout);
-        this.speaking = false; cancelAnimationFrame(this._neuralRaf); this._ttsNode = null;
-        this.onState?.('idle'); err ? reject(err) : resolve();
+        if (!quiet) { this.speaking = false; this.onState?.('idle'); }
+        cancelAnimationFrame(this._neuralRaf); this._ttsNode = null; err ? reject(err) : resolve();
       };
       ctx.decodeAudioData(arrayBuffer.slice(0),
         (audioBuffer) => {
@@ -271,14 +271,100 @@ export class Voice {
 
   // Play fetched MP3 bytes, trying the reliable <audio> path first, then Web Audio. Returns the
   // name of the method that actually played, or throws if both failed.
-  async _playNeuralBytes(buf) {
-    try { await this._playElement(buf.slice(0)); return 'audio-element'; }
+  async _playNeuralBytes(buf, quiet = false) {
+    try { await this._playElement(buf.slice(0), quiet); return 'audio-element'; }
     catch (e1) {
       console.warn('<audio> playback failed, trying Web Audio:', e1);
-      await this._playBuffer(buf);
+      await this._playBuffer(buf, quiet);
       return 'web-audio';
     }
   }
+
+  // ---- streaming speech ---------------------------------------------------
+  // Speak while the reply is still being written: feed text deltas in, and as soon as a sentence is
+  // complete it is sent for synthesis (up to a few in flight at once) and queued for playback in
+  // order. The first words are heard about a second after the model starts, not after it finishes.
+  // Only used with the neural engine; the device voice queues natively and keeps the old path.
+  get streamingSpeech() { return this.settings.engine === 'neural'; }
+
+  streamStart() {
+    this.stopSpeaking(); this._sqInterrupted = false;
+    this._sq = { id: (this._sqId = (this._sqId || 0) + 1), buf: '', fence: false, queue: [], playing: false, ended: false, count: 0, onDone: null };
+  }
+
+  streamFeed(delta) {
+    const q = this._sq; if (!q || q.ended || !delta) return;
+    // never read code blocks aloud: drop everything between ``` fences
+    let out = '';
+    for (const part of delta.split('```')) { /* parts alternate outside/inside fences */
+      if (!q.fence) out += part;
+      q.fence = !q.fence;
+    }
+    // split() yields one more part than there are fence markers: undo the final toggle
+    q.fence = !q.fence;
+    q.buf += out;
+    this._streamCut(q, false);
+  }
+
+  // Cut complete sentences off the front of the buffer. The first chunk is short so speech starts
+  // fast; later ones gather ~60+ chars so we don't fire a request per tiny sentence.
+  _streamCut(q, flush) {
+    const min = q.count === 0 ? 18 : 60;
+    for (;;) {
+      let cut = -1;
+      const re = /[.!?]+["')\]]*(?=\s)|\n+/g; let m;
+      while ((m = re.exec(q.buf))) { if (m.index + m[0].length >= min) { cut = m.index + m[0].length; break; } }
+      if (cut < 0 && q.buf.length > 240) cut = q.buf.lastIndexOf(' ', 200) + 1 || 200; // very long sentence
+      if (cut < 0) break;
+      this._streamEnqueue(q, q.buf.slice(0, cut)); q.buf = q.buf.slice(cut);
+    }
+    if (flush && q.buf.trim()) { this._streamEnqueue(q, q.buf); q.buf = ''; }
+  }
+
+  _streamEnqueue(q, raw) {
+    const text = Voice.speakable(raw).replace(/\s+/g, ' ').trim();
+    if (!/[\p{L}\p{N}]/u.test(text)) return; // nothing speakable (punctuation / emoji only)
+    q.count++;
+    const item = { text, audio: this._fetchTTS(text).catch((e) => { this.lastError = String(e?.message || e); return null; }) };
+    q.queue.push(item);
+    this._streamDrain(q);
+  }
+
+  async _streamDrain(q) {
+    if (q.playing || this._sq !== q) return;
+    q.playing = true;
+    while (q.queue.length && this._sq === q) {
+      const item = q.queue.shift();
+      const buf = await item.audio;
+      if (this._sq !== q) break; // interrupted while waiting
+      this.speaking = true; this.onState?.('speaking');
+      try {
+        if (!buf) throw new Error(this.lastError || 'no audio');
+        await this._playNeuralBytes(buf, true);
+      } catch (e) {
+        console.warn('Streaming voice chunk failed:', e);
+        if (this._sq === q && this.ttsSupported) await new Promise((res) => { this._speakBrowser(item.text, res); });
+      }
+    }
+    q.playing = false;
+    if (this._sq === q && q.ended && !q.queue.length) this._streamFinish(q);
+  }
+
+  // Reply finished: flush the tail and call onDone once everything queued has been spoken.
+  streamEnd(onDone) {
+    const q = this._sq; if (!q) return onDone?.();
+    q.ended = true; q.onDone = onDone;
+    this._streamCut(q, true);
+    if (!q.playing && !q.queue.length) this._streamFinish(q);
+  }
+
+  _streamFinish(q) {
+    if (this._sq !== q) return;
+    this._sq = null; this.speaking = false; this.onState?.('idle');
+    const cb = q.onDone; q.onDone = null; cb?.();
+  }
+
+  get streamed() { return !!this._sq && this._sq.count > 0; }
 
   async _speakNeural(text, onDone) {
     this.onState?.('speaking');
@@ -339,6 +425,8 @@ export class Voice {
   }
 
   stopSpeaking() {
+    if (this._sq) this._sqInterrupted = true; // user barge-in: stay quiet for the rest of this reply
+    this._sq = null; // abandon any streaming speech in flight
     if (this.audioEl) { try { this.audioEl.pause(); this.audioEl.currentTime = 0; } catch { /* ignore */ } }
     if (this._ttsNode) { try { this._ttsNode.stop(); } catch { /* already stopped */ } this._ttsNode = null; }
     clearTimeout(this._playTimeout);
