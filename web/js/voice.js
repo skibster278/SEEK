@@ -293,7 +293,7 @@ export class Voice {
   }
 
   streamFeed(delta) {
-    const q = this._sq; if (!q || q.ended || !delta) return;
+    const q = this._sq; if (!q || q.ended || q.capped || !delta) return;
     // never read code blocks aloud: drop everything between ``` fences
     let out = '';
     for (const part of delta.split('```')) { /* parts alternate outside/inside fences */
@@ -324,6 +324,14 @@ export class Voice {
   _streamEnqueue(q, raw) {
     const text = Voice.speakable(raw).replace(/\s+/g, ' ').trim();
     if (!/[\p{L}\p{N}]/u.test(text)) return; // nothing speakable (punctuation / emoji only)
+    // Long answers: read the first ~600 characters, then point at the screen instead of droning on.
+    q.chars = (q.chars || 0) + text.length;
+    if (q.chars > 600 && q.count > 0) {
+      q.capped = true; q.buf = '';
+      const tail = 'The rest is on screen.';
+      q.queue.push({ text: tail, audio: this._fetchTTS(tail).catch(() => null) });
+      return this._streamDrain(q);
+    }
     q.count++;
     const item = { text, audio: this._fetchTTS(text).catch((e) => { this.lastError = String(e?.message || e); return null; }) };
     q.queue.push(item);
@@ -354,7 +362,7 @@ export class Voice {
   streamEnd(onDone) {
     const q = this._sq; if (!q) return onDone?.();
     q.ended = true; q.onDone = onDone;
-    this._streamCut(q, true);
+    if (!q.capped) this._streamCut(q, true);
     if (!q.playing && !q.queue.length) this._streamFinish(q);
   }
 
