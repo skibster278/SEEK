@@ -23,6 +23,19 @@ from .base import Backend, BackendError, TurnResult
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
 
+# Fireworks AI (paid, OpenAI-compatible, much higher limits). Opt-in: set FIREWORKS_API_KEY in the
+# environment (never in settings.json) and, while groq.base_url is still the default, SEEK talks to
+# Fireworks instead. Model ids are tried in order and any the account can't serve (404) are skipped,
+# so a retired/renamed id degrades to the next one instead of failing.
+FIREWORKS_BASE_URL = "https://api.fireworks.ai/inference/v1"
+FIREWORKS_MODELS = [
+    "accounts/fireworks/models/kimi-k2-instruct-0905",
+    "accounts/fireworks/models/deepseek-v3p1",
+    "accounts/fireworks/models/gpt-oss-120b",
+    "accounts/fireworks/models/qwen3-235b-a22b-instruct-2507",
+    "accounts/fireworks/models/llama-v3p3-70b-instruct",
+]
+
 # Groq's free tier rate-limits per model (requests AND tokens per minute, ~6-12k TPM), so when one
 # model is limited another usually still has room. Tried in order after the selected model.
 FALLBACK_MODELS = ["openai/gpt-oss-20b", "llama-3.1-8b-instant", "llama-3.3-70b-versatile", "openai/gpt-oss-120b"]
@@ -132,21 +145,36 @@ class GroqBackend(Backend):
     supports_images = False
 
     def __init__(self, model: str | None = None, base_url: str | None = None):
-        super().__init__(model or settings.get("groq.model", DEFAULT_MODEL))
-        self.base_url = (base_url or settings.get("groq.base_url", DEFAULT_BASE_URL)).rstrip("/")
-        self.fallback_models: list[str] = list(FALLBACK_MODELS) if "groq.com" in self.base_url else []
+        configured_url = (base_url or settings.get("groq.base_url", DEFAULT_BASE_URL)).rstrip("/")
+        use_fireworks = (not base_url and bool(os.environ.get("FIREWORKS_API_KEY"))
+                         and "groq.com" in configured_url)
+        self.base_url = FIREWORKS_BASE_URL if use_fireworks else configured_url
+        chosen = model or settings.get("groq.model", DEFAULT_MODEL)
+        if use_fireworks and not str(chosen).startswith("accounts/"):
+            chosen = FIREWORKS_MODELS[0]  # a Groq-style model id means "no Fireworks choice made yet"
+        super().__init__(chosen)
+        self.fallback_models: list[str] = (
+            list(FIREWORKS_MODELS) if "fireworks.ai" in self.base_url
+            else list(FALLBACK_MODELS) if "groq.com" in self.base_url else [])
+        self.hosted_free_tier = "groq.com" in self.base_url
 
     @property
     def label(self) -> str:
-        host = "Groq" if "groq.com" in self.base_url else self.base_url
-        return f"{host} ({self.model}), free tier"
+        if "groq.com" in self.base_url:
+            return f"Groq ({self.model}), free tier"
+        host = "Fireworks" if "fireworks.ai" in self.base_url else self.base_url
+        return f"{host} ({self.model})"
 
     def _api_key(self) -> str | None:
+        if "fireworks.ai" in self.base_url:
+            return os.environ.get("FIREWORKS_API_KEY") or os.environ.get("OPENAI_COMPAT_API_KEY")
         return os.environ.get("GROQ_API_KEY") or os.environ.get("OPENAI_COMPAT_API_KEY")
 
     def status(self) -> tuple[bool, str]:
         if self._api_key():
             return True, "credentials found"
+        if "fireworks.ai" in self.base_url:
+            return False, "No FIREWORKS_API_KEY set."
         return False, "No GROQ_API_KEY set. Get a free key at console.groq.com, no card needed."
 
     def _chain(self) -> list[str]:
@@ -182,11 +210,15 @@ class GroqBackend(Backend):
         raise BackendError(f"Groq free-tier rate limit hit. {detail}", retryable=True, retry_after=min(waits))
 
     async def _turn_once(self, model, key, system, messages, tools, sink, cancel) -> TurnResult:
-        if tools and settings.get("groq.lean_tools", True):
+        lean = settings.get("groq.lean_tools", None)
+        if lean is None:
+            lean = self.hosted_free_tier  # a paid endpoint with real limits gets the full toolset
+        if tools and lean:
             tools = [t for t in tools if t.name not in LEAN_DROP]
         body = {
             "model": model,
-            "messages": compact_openai(to_openai(system, messages), int(settings.get("groq.history_chars", 14000))),
+            "messages": compact_openai(to_openai(system, messages), int(settings.get(
+                "groq.history_chars", 14000 if self.hosted_free_tier else 80000))),
             "stream": True,
             "stream_options": {"include_usage": True},
         }

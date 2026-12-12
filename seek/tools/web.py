@@ -57,6 +57,72 @@ async def _ddg(query: str, n: int) -> list[dict]:
     return results
 
 
+def _clean(s: str) -> str:
+    return html.unescape(re.sub("<[^>]+>", "", s or "")).strip()
+
+
+async def _ddg_lite(query: str, n: int) -> list[dict]:
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA}, follow_redirects=True) as c:
+        r = await c.post("https://lite.duckduckgo.com/lite/", data={"q": query})
+        r.raise_for_status()
+    return parse_ddg_lite(r.text, n)
+
+
+def parse_ddg_lite(page: str, n: int) -> list[dict]:
+    anchors = re.finditer(r"<a([^>]+class=['\"]result-link['\"][^>]*)>(.*?)</a>", page, re.S)
+    snippets = re.findall(r"class=['\"]result-snippet['\"][^>]*>(.*?)</td>", page, re.S)
+    out = []
+    for i, m in enumerate(anchors):
+        href_m = re.search(r"href=['\"]([^'\"]+)['\"]", m.group(1))
+        if not href_m:
+            continue
+        href = html.unescape(href_m.group(1))
+        if href.startswith("//"):
+            href = "https:" + href
+        if "uddg=" in href:
+            href = unquote(parse_qs(urlparse(href).query).get("uddg", [href])[0])
+        out.append({"title": _clean(m.group(2)), "url": href, "snippet": _clean(snippets[i]) if i < len(snippets) else ""})
+        if len(out) >= n:
+            break
+    return out
+
+
+def _bing_target(href: str) -> str:
+    """Bing wraps result links in /ck/a?...&u=a1<base64url of the real URL>."""
+    href = html.unescape(href)
+    if "bing.com/ck/a" in href:
+        u = parse_qs(urlparse(href).query).get("u", [""])[0]
+        if u.startswith("a1"):
+            try:
+                import base64
+                b = u[2:]
+                return base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode("utf-8", "replace")
+            except Exception:
+                return href
+    return href
+
+
+async def _bing(query: str, n: int) -> list[dict]:
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"},
+                                 follow_redirects=True) as c:
+        r = await c.get("https://www.bing.com/search", params={"q": query, "count": max(n, 10)})
+        r.raise_for_status()
+    return parse_bing(r.text, n)
+
+
+def parse_bing(page: str, n: int) -> list[dict]:
+    out = []
+    for block in re.findall(r'<li class="b_algo".*?</li>', page, re.S):
+        m = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
+        if not m:
+            continue
+        sn = re.search(r"<p[^>]*>(.*?)</p>", block, re.S)
+        out.append({"title": _clean(m.group(2)), "url": _bing_target(m.group(1)), "snippet": _clean(sn.group(1)) if sn else ""})
+        if len(out) >= n:
+            break
+    return out
+
+
 async def _brave(query: str, n: int) -> list[dict]:
     key = os.environ.get("BRAVE_API_KEY")
     if not key:
@@ -79,13 +145,23 @@ async def _brave(query: str, n: int) -> list[dict]:
 )
 async def search_web(ctx: ToolContext, query: str, count: int = 5) -> ToolResult:
     provider = settings.get("search.provider", "duckduckgo")
-    try:
-        results = await (_brave(query, count) if provider == "brave" else _ddg(query, count))
-    except Exception as e:
-        return ToolResult(f"Search failed ({provider}): {e}. Try rephrasing, or fetch_url a known source directly.",
-                          is_error=True)
+    # Try the chosen engine first, then fall back: search engines often return nothing (or block)
+    # requests from cloud servers, and "no results" there was a common cause of SEEK giving up.
+    chain = ([("brave", _brave)] if provider == "brave" else []) + [
+        ("duckduckgo", _ddg), ("duckduckgo-lite", _ddg_lite), ("bing", _bing)]
+    results, errors = [], []
+    for name, fn in chain:
+        try:
+            results = await fn(query, count)
+        except Exception as e:  # noqa: BLE001 - any engine failure just means try the next one
+            errors.append(f"{name}: {type(e).__name__}")
+            continue
+        if results:
+            break
+        errors.append(f"{name}: no results")
     if not results:
-        return ToolResult("No results. Try different keywords.")
+        return ToolResult("No results from any search engine (" + "; ".join(errors) + "). Try different or shorter "
+                          "keywords, or fetch_url a specific site directly.", is_error=bool(errors and all("no results" not in e for e in errors)))
     return ToolResult("\n\n".join(f"[{i+1}] {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(results)))
 
 

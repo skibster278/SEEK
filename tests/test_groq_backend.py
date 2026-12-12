@@ -289,3 +289,19 @@ async def test_unavailable_model_is_skipped_and_remembered(fake_api, monkeypatch
         await b.turn("sys", msg, [], _Sink(), asyncio.Event())
     assert e.value.retryable is False and "gone-model" in str(e.value)
     groq_backend._cooldown.clear()
+
+
+def test_fireworks_key_switches_default_groq_to_fireworks(monkeypatch):
+    from seek.models.groq_backend import FIREWORKS_BASE_URL, FIREWORKS_MODELS
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw_test")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    b = GroqBackend()
+    assert b.base_url == FIREWORKS_BASE_URL and b.model == FIREWORKS_MODELS[0]
+    assert b.fallback_models == FIREWORKS_MODELS and b.hosted_free_tier is False
+    assert b._api_key() == "fw_test" and "Fireworks" in b.label and "free tier" not in b.label
+
+
+def test_without_fireworks_key_groq_is_unchanged(monkeypatch):
+    monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
+    b = GroqBackend()
+    assert "groq.com" in b.base_url and b.hosted_free_tier is True
