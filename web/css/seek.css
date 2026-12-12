@@ -286,6 +286,10 @@ body.minimal #composer { background: transparent; border: 0; box-shadow: none; w
 body.minimal #composer .row { justify-content: center; }
 body.minimal #mic { width: 76px; height: 76px; background: rgba(54,224,255,.12); box-shadow: 0 0 26px rgba(54,224,255,.35); }
 body.minimal #mic svg { width: 32px; height: 32px; }
+/* while SEEK is talking or working, the mic becomes a stop square: tap to cut him off */
+#mic.stop svg { display: none; }
+#mic.stop::after { content: ""; width: 20px; height: 20px; border-radius: 4px; background: #ff4d6d; box-shadow: 0 0 14px rgba(255,77,109,.7); }
+#mic.stop { border-color: rgba(255,77,109,.7); }
 body.minimal #topbar { justify-content: space-between; } /* logo left, menu+stop right, with .engine/.state-pill gone */
 
 /* "Open <App>" buttons: SEEK runs in the cloud, so it asks you to tap to launch an app on your phone */

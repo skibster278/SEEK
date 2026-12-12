@@ -83,6 +83,22 @@ const voice = new Voice({
   },
 });
 
+// Cutting SEEK off: anything he is doing right now (talking, mid-reply, thinking, running tools).
+function isBusy() {
+  const st = S.tasks.get(S.current)?.status;
+  return !!(voice.speaking || voice._sq || st === 'running' || st === 'waiting');
+}
+function cutOff() {
+  voice.stopSpeaking(); // also silences the rest of a reply that is still streaming in
+  const st = S.tasks.get(S.current)?.status;
+  if (S.current && (st === 'running' || st === 'waiting')) post(`/api/tasks/${S.current}/stop`).catch(() => {});
+}
+// Tap the mic or the orb: if he is busy, cut him off first, then start listening to you.
+function talkOrInterrupt() {
+  if (isBusy()) cutOff();
+  voice.listen();
+}
+
 function updateCoreState() {
   const states = Object.values(S.taskState);
   let st = 'idle';
@@ -93,6 +109,7 @@ function updateCoreState() {
   else if (states.includes('thinking')) st = 'thinking';
   else if (states.includes('error')) st = 'error';
   core.setState(st);
+  $('#mic').classList.toggle('stop', isBusy());
   $('#state-pill').textContent = st.toUpperCase();
   core.setTasks([...S.tasks.values()].filter((t) => ['running', 'waiting'].includes(t.status)).map((t) => t.status));
 }
@@ -334,7 +351,13 @@ async function send() {
     S.pendingAttachments = []; renderAttachments();
   } catch (e) { toast(`Send failed: ${e.message}`, 'error'); input.value = text; }
 }
-$('#mic').onclick = () => voice.listen();
+$('#mic').onclick = talkOrInterrupt;
+// Voice mode: tapping the empty screen (the orb) does the same as the mic.
+document.addEventListener('click', (e) => {
+  if (!S.minimal) return;
+  if (e.target.closest('button, a, input, textarea, select, form, #minimal-screen-overlay, #approvals, #launch-bar, #topbar, #toasts, .toast, .approval')) return;
+  talkOrInterrupt();
+});
 $('#attach').onclick = () => $('#file-input').click();
 $('#file-input').onchange = (e) => upload([...e.target.files]);
 addEventListener('dragover', (e) => e.preventDefault());
