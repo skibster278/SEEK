@@ -58,7 +58,7 @@ DEFAULTS: dict[str, Any] = {
         # needs network, no key). neural_voice is one of seek.tts.VOICES.
         "engine": "browser", "neural_voice": "en-GB-RyanNeural",
     },
-    "ui": {"quality": "auto", "minimal": False},  # auto | high | low; minimal hides chat/panels, orb + mic only
+    "ui": {"quality": "auto", "minimal": True},  # auto | high | low; minimal hides chat/panels, orb + mic only
     "search": {"provider": "duckduckgo"},  # duckduckgo | brave (needs BRAVE_API_KEY)
     # Who SEEK works for. Instructions are standing orders added to the system prompt verbatim.
     "owner": {"name": "", "instructions": ""},

@@ -162,9 +162,10 @@ function handle(ev) {
 function runFinished(tid, status) {
   if (tid !== S.current || status !== 'idle') return;
   const text = S.lastAssistant[tid];
+  const convo = S.minimal || $('#convo').checked; // minimal mode is voice-first: always keep listening
   if (text && S.settings.voice?.tts !== false) {
-    voice.speak(text, () => { if ($('#convo').checked) setTimeout(() => voice.listen(), 250); });
-  } else if ($('#convo').checked) voice.listen();
+    voice.speak(text, () => { if (convo) setTimeout(() => voice.listen(), 250); });
+  } else if (convo) voice.listen();
   addRating(tid);
 }
 
@@ -397,10 +398,10 @@ function showScreen(ev) {
 function setMinimal(on) {
   S.minimal = on;
   document.body.classList.toggle('minimal', on);
-  $('#minimal-toggle').classList.toggle('active', on);
-  $('#minimal-toggle').title = on
-    ? 'Exit voice-only mode'
-    : 'Voice-only mode: hide the chat, just the orb and mic. A preview window appears automatically while the browser/screen is in use.';
+  const btn = $('#minimal-toggle');
+  btn.classList.toggle('active', !on); // highlighted while the full menu is open (the non-default state)
+  btn.textContent = on ? '☰' : '✕';
+  btn.title = on ? 'Open menu (tasks, settings, tools…)' : 'Back to voice mode';
   if (!on) { $('#minimal-screen-overlay').hidden = true; clearTimeout(S.minimalScreenTimer); }
 }
 function minimalScreenShow(image) {

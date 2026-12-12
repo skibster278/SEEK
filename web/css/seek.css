@@ -275,14 +275,15 @@ select option { background: var(--panel-solid); }
 #minimal-toggle { font-size: 17px; line-height: 1; color: var(--dim); }
 #minimal-toggle.active { background: rgba(54,224,255,.22); border-color: var(--accent); color: var(--accent); box-shadow: 0 0 14px rgba(54,224,255,.4); }
 body.minimal #left, body.minimal #right, body.minimal #transcript, body.minimal #attachments,
-body.minimal #composer .row #attach, body.minimal #composer .row #input, body.minimal #composer .row #send {
+body.minimal #composer .row #attach, body.minimal #composer .row #input, body.minimal #composer .row #send,
+body.minimal .hint-row, body.minimal .engine, body.minimal .state-pill, body.minimal .tag {
   display: none;
 }
 body.minimal #layout { grid-template-columns: 1fr; }
 body.minimal #center { justify-content: flex-end; align-items: center; height: 100%; }
 body.minimal #composer { background: transparent; border: 0; box-shadow: none; width: auto; }
 body.minimal #composer .row { justify-content: center; }
-body.minimal .hint-row { justify-content: center; }
+body.minimal #topbar { justify-content: space-between; } /* logo left, menu+stop right, with .engine/.state-pill gone */
 
 /* floating preview of what SEEK's browser/screen is doing, shown only while something is happening
    — minimal mode hides the full Screen tab, so without this there would be no visual sign at all
