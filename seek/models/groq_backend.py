@@ -21,11 +21,11 @@ from ..config import settings
 from .base import Backend, BackendError, TurnResult
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_MODEL = "openai/gpt-oss-20b"
+DEFAULT_MODEL = "llama-3.1-8b-instant"
 
 # Groq's free tier rate-limits per model (requests AND tokens per minute, ~6-12k TPM), so when one
 # model is limited another usually still has room. Tried in order after the selected model.
-FALLBACK_MODELS = ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant"]
+FALLBACK_MODELS = ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "openai/gpt-oss-120b"]
 
 # Every request re-sends the system prompt + all tool schemas + history, which on a ~8k-tokens/min
 # free tier means a single agent step can use most of the minute. The lean set keeps what a
