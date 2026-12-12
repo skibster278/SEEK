@@ -1,8 +1,13 @@
 // SEEK service worker: makes the app installable (manifest + this = "Add to Home Screen" on
 // iOS/Android) and shows push notifications for approval requests. It does NOT cache /api or /ws
-// — those are always live. Static app-shell files are served cache-first, with a background
-// refetch to pick up updates (so a republished SEEK updates within one or two loads, not never).
-const CACHE = "seek-shell-v1";
+// — those are always live.
+//
+// Strategy is NETWORK-FIRST for the app shell: SEEK always needs the server anyway, so on every
+// load we fetch the latest HTML/JS/CSS and only fall back to the cache when offline. Cache-first
+// (the old behaviour) meant a deployed update didn't reach an installed Home-Screen app until a
+// second load, or sometimes not at all — so fixes appeared not to take effect. Bump CACHE on any
+// change here so the activate step purges the previous one.
+const CACHE = "seek-shell-v3";
 const SHELL = [
   "/", "/index.html", "/css/seek.css", "/manifest.webmanifest",
   "/js/app.js", "/js/core3d.js", "/js/voice.js", "/js/render.js", "/js/push.js",
@@ -28,14 +33,14 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.startsWith("/api/") || url.pathname === "/ws") return; // never intercept these
   if (!SHELL.includes(url.pathname) && url.pathname !== "/") return; // only the known shell files
 
+  // Network-first: always try the server; cache the fresh copy; fall back to cache only when offline.
   e.respondWith(
-    caches.match(e.request).then((cached) => {
-      const fresh = fetch(e.request).then((res) => {
+    fetch(e.request)
+      .then((res) => {
         if (res.ok) caches.open(CACHE).then((c) => c.put(e.request, res.clone()));
         return res;
-      }).catch(() => cached);
-      return cached || fresh;
-    })
+      })
+      .catch(() => caches.match(e.request))
   );
 });
 

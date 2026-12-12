@@ -46,6 +46,30 @@ export class Voice {
     return this.audioCtx;
   }
 
+  // iOS Safari starts the AudioContext suspended; a buffer started while suspended produces no
+  // sound AND never fires `onended`, which would hang playback. Always resume (and wait for it)
+  // before scheduling audio. resume() only works from/after a real user gesture.
+  async _resume() {
+    const ctx = this._ctx();
+    if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch { /* ignore */ } }
+    return ctx;
+  }
+
+  // A short network-free tone, played straight through the context. Used by the Test button so
+  // there's an audio check that doesn't depend on the TTS server at all: hear the beep and output
+  // works; hear nothing and it's the device volume or the hardware silent switch.
+  _beep() {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    try {
+      const osc = ctx.createOscillator(); const g = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = 660; g.gain.value = 0.2;
+      osc.connect(g); g.connect(ctx.destination);
+      const t = ctx.currentTime;
+      osc.start(t); osc.stop(t + 0.2);
+    } catch { /* best-effort */ }
+  }
+
   // Call from the first real user gesture: unlocks audio output AND opens the mic stream, both of
   // which iOS only permits from a gesture, and both of which are needed for sound over the silent
   // switch later (when SEEK speaks on its own from a websocket event, with no gesture of its own).
@@ -162,11 +186,14 @@ export class Voice {
 
   // Decode an MP3 ArrayBuffer and play it through the shared (unlocked) AudioContext. Resolves
   // when playback ends. This is the path that plays over the iOS silent switch.
-  _playBuffer(arrayBuffer) {
+  async _playBuffer(arrayBuffer) {
+    const ctx = await this._resume(); // critical on iOS: never schedule into a suspended context
+    if (!ctx) throw new Error('no AudioContext');
     return new Promise((resolve, reject) => {
-      const ctx = this._ctx();
-      if (!ctx) return reject(new Error('no AudioContext'));
+      let settled = false;
       const done = (err) => {
+        if (settled) return; settled = true;
+        clearTimeout(this._playTimeout);
         this.speaking = false; cancelAnimationFrame(this._neuralRaf); this._ttsNode = null;
         this.onState?.('idle'); err ? reject(err) : resolve();
       };
@@ -179,6 +206,10 @@ export class Voice {
           level();
           src.onended = () => done();
           src.start(0);
+          // Belt-and-braces: if onended never fires (seen on some mobile Safari builds), resolve
+          // once the clip's own duration has elapsed, so a reply can't leave the UI stuck "speaking".
+          clearTimeout(this._playTimeout);
+          this._playTimeout = setTimeout(() => done(), (audioBuffer.duration + 0.5) * 1000);
         },
         (err) => done(err || new Error('decodeAudioData failed')));
     });
@@ -203,20 +234,22 @@ export class Voice {
   async test() {
     const text = "This is a test of SEEK's voice. If you can hear this, the voice is working.";
     this.stopSpeaking();
+    await this._resume();
+    this._beep(); // network-free audio check: a beep now means output itself works
     if (this.settings.engine === 'neural') {
       try {
         const buf = await this._fetchTTS(text);
         await this._playBuffer(buf);
-        return { ok: true, detail: `played ${Math.round(buf.byteLength / 1024)} KB of audio. If you heard nothing, it's your device's output or mute switch, not SEEK.` };
+        return { ok: true, detail: 'You should hear a beep then a voice. Heard the beep but no voice? Tell me. Heard nothing at all? Flip the side switch off silent (no orange) and turn volume up.' };
       } catch (e) {
         const msg = String(e?.message || e);
-        if (this.ttsSupported) { this._speakBrowser(text); return { ok: false, detail: `${msg} — fell back to the device voice instead.` }; }
-        return { ok: false, detail: msg };
+        if (this.ttsSupported) { this._speakBrowser(text); return { ok: false, detail: `${msg} — using the device voice instead.` }; }
+        return { ok: false, detail: `Beep played but TTS failed: ${msg}` };
       }
     }
     if (!this.ttsSupported) return { ok: false, detail: 'This browser has no speech engine. Switch the voice engine to "realistic" in Settings.' };
     this._speakBrowser(text);
-    return { ok: true, detail: 'Spoke through the device voice. If you heard nothing, check your volume and mute switch.' };
+    return { ok: true, detail: 'You should hear a beep then a voice. Heard nothing? Flip the side switch off silent and turn volume up.' };
   }
 
   stopSpeaking() {
