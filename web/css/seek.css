@@ -281,8 +281,11 @@ body.minimal .hint-row, body.minimal .engine, body.minimal .state-pill, body.min
 }
 body.minimal #layout { grid-template-columns: 1fr; }
 body.minimal #center { justify-content: flex-end; align-items: center; height: 100%; }
-body.minimal #composer { background: transparent; border: 0; box-shadow: none; width: auto; }
+body.minimal #composer { background: transparent; border: 0; box-shadow: none; width: auto; padding: 0;
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 9vh); transform: translateX(-50%); z-index: 5; }
 body.minimal #composer .row { justify-content: center; }
+body.minimal #mic { width: 76px; height: 76px; background: rgba(54,224,255,.12); box-shadow: 0 0 26px rgba(54,224,255,.35); }
+body.minimal #mic svg { width: 32px; height: 32px; }
 body.minimal #topbar { justify-content: space-between; } /* logo left, menu+stop right, with .engine/.state-pill gone */
 
 /* floating preview of what SEEK's browser/screen is doing, shown only while something is happening

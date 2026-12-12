@@ -63,6 +63,8 @@ function toast(text, level = 'info', ms = 4500) {
 // ---------------------------------------------------------------- 3D core + voice
 const core = new Core3D($('#core'), { quality: 'auto' });
 function placeCore() {
+  // Voice-only mode: orb dead center of the screen (a touch above middle, the mic sits below it).
+  if (S.minimal) { core.setFocus(0.5, 0.44); return; }
   const r = $('#center').getBoundingClientRect();
   if (r.width) core.setFocus((r.left + r.width / 2) / innerWidth, (r.top + r.height * 0.36) / innerHeight);
 }
@@ -393,6 +395,7 @@ function setMinimal(on) {
   btn.textContent = on ? '☰' : '✕';
   btn.title = on ? 'Open menu (tasks, settings, tools…)' : 'Back to voice mode';
   if (!on) { $('#minimal-screen-overlay').hidden = true; clearTimeout(S.minimalScreenTimer); }
+  placeCore(); setTimeout(placeCore, 50);
 }
 function minimalScreenShow(image) {
   $('#minimal-screen-img').src = `data:image/jpeg;base64,${image}`;
