@@ -20,7 +20,7 @@ from ..config import settings
 from .base import Backend, BackendError, TurnResult
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_MODEL = "openai/gpt-oss-120b"
+DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 
 def to_openai(system: str, messages: list[dict]) -> list[dict]:

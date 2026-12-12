@@ -578,6 +578,7 @@ function renderSettings() {
   <div class="card"><h4>REASONING BACKEND</h4>
     <div class="dim small-note" style="padding:0 0 6px">SEEK's orchestration, memory, tools and UI are its own code. The backend is the language model it reasons with. Switch any time; tasks keep their history.</div>
     ${S.backends.map((b) => `<div class="row"><label class="toggle"><input type="radio" name="backend" value="${b.name}" ${s.backend === b.name ? 'checked' : ''}> ${esc(b.label)}</label><span class="${b.available ? '' : 'dim'}">${b.available ? '● ready' : '○ ' + esc(b.status)}</span></div>`).join('')}
+    <div class="row"><label>Groq model</label><select data-s="groq.model">${[['openai/gpt-oss-20b', 'gpt-oss-20b — light & fast (recommended)'], ['llama-3.1-8b-instant', 'llama-3.1-8b — lightest, weakest at tools'], ['openai/gpt-oss-120b', 'gpt-oss-120b — heavy, smartest']].map(([v, l]) => `<option value="${v}" ${(s.groq?.model || 'openai/gpt-oss-20b') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="row"><label>Claude model</label><input data-s="anthropic.model" value="${esc(s.anthropic.model)}"></div>
     <div class="row"><label>effort</label><select data-s="anthropic.effort">${['low', 'medium', 'high', 'xhigh', 'max'].map((o) => `<option ${s.anthropic.effort === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
     <div class="row"><label class="toggle"><input type="checkbox" data-s="anthropic.server_web_search" ${s.anthropic.server_web_search ? 'checked' : ''}> Anthropic-hosted web search/fetch</label></div>

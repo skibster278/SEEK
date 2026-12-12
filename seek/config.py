@@ -39,7 +39,7 @@ DEFAULTS: dict[str, Any] = {
         # Free, no-card reasoning backend (Groq's free tier, or any OpenAI-compatible endpoint
         # pointed at via base_url). The API key itself comes from GROQ_API_KEY, never here.
         "base_url": "https://api.groq.com/openai/v1",
-        "model": "openai/gpt-oss-120b",
+        "model": "openai/gpt-oss-20b",
     },
     "agent": {
         "max_steps": 40,  # model turns per user message before SEEK stops and reports
