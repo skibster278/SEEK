@@ -36,7 +36,7 @@ LEAN_DROP = {
     "desktop_click", "desktop_drag", "desktop_key", "desktop_screenshot", "desktop_scroll", "desktop_type",
     "machine_shell", "list_machines", "run_shell", "spawn_subtask", "type_secret", "show_visual",
     "browser_screenshot", "browser_key", "browser_back", "memory_delete", "memory_update",
-    "edit_file", "list_files", "search_public_reference",
+    "edit_file", "list_files",
 }
 
 _cooldown: dict[tuple[str, str], float] = {}  # (base_url, model) -> monotonic time it is usable again
