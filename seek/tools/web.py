@@ -173,9 +173,11 @@ async def search_web(ctx: ToolContext, query: str, count: int = 5) -> ToolResult
         for t in pending:
             t.cancel()
     if not results:
-        return ToolResult("No results from any search engine (" + "; ".join(errors) + "). Try different or shorter "
-                          "keywords, or fetch_url a specific site directly.", is_error=bool(errors and all("no results" not in e for e in errors)))
-    return ToolResult("\n\n".join(f"[{i+1}] {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(results)))
+        return ToolResult("Search is not returning anything right now (" + "; ".join(errors) + "). Do NOT try other "
+                          "search engines, the browser, or more fetches: answer from what you already know, and say "
+                          "briefly that you couldn't look it up.", is_error=bool(errors and all("no results" not in e for e in errors)))
+    body = "\n\n".join(f"[{i+1}] {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(results))
+    return ToolResult(body + "\n\n(If a result above already answers the question, answer now; don't search or fetch more.)")
 
 
 @tool(

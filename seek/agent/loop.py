@@ -44,6 +44,11 @@ class Sink:
         bus.publish("tool.end", self.task_id, id=None, name=name, ok="error" not in summary, preview=summary, server=True)
 
 
+QUICK_STOP = ("[Tool budget used up.] Do not call any more tools. Answer the user NOW, in one or two short "
+              "sentences, using what you found. If you found a likely match, say it (and how sure you are); "
+              "if you found nothing, say so plainly. Do not apologize at length or list what you tried.")
+
+
 def load_history(task_id: str) -> list[dict]:
     rows = get_db().query("SELECT role, content FROM messages WHERE task_id = ? ORDER BY id", (task_id,))
     return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
@@ -104,10 +109,20 @@ class Agent:
         final_text = ""
         max_steps = int(settings.get("agent.max_steps", 40))
         tools = self._tools()
-        for _ in range(max_steps):
+        # Voice-first ("minimal") mode: a spoken question must never turn into a long tool crawl. After
+        # a few tool rounds or ~40s the model loses its tools and has to answer with what it has.
+        quick = bool(settings.get("ui.minimal", False)) and not subtask
+        soft_steps = int(settings.get("agent.quick_steps", 4))
+        soft_secs = float(settings.get("agent.quick_seconds", 40))
+        started = time.monotonic()
+
+        def out_of_budget(step: int) -> bool:
+            return quick and (step >= soft_steps or time.monotonic() - started > soft_secs)
+
+        for step in range(max_steps):
             set_status(self.task_id, "running")
             bus.publish("status", self.task_id, state="thinking")
-            result = await self._call_backend(tools)
+            result = await self._call_backend([] if out_of_budget(step) else tools)
             if result.stop_reason == "cancelled":
                 raise asyncio.CancelledError()
             self._append("assistant", result.content, result.model)
@@ -139,6 +154,8 @@ class Agent:
                 results.append({"type": "text", "text": "Message from the user while you were working:\n" + "\n".join(msgs)})
                 for m in msgs:
                     bus.publish("message", self.task_id, role="user", text=m, interjection=True)
+            if out_of_budget(step + 1):
+                results.append({"type": "text", "text": QUICK_STOP})
             self._append("user", results)
         else:
             bus.publish("notice", self.task_id, level="warn",

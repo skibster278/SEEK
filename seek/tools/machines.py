@@ -5,6 +5,8 @@ and publishes a fresh screenshot to the UI so the user watches each action live.
 """
 from __future__ import annotations
 
+import re
+
 import json
 from typing import Awaitable, Callable
 
@@ -58,6 +60,10 @@ async def list_machines(ctx: ToolContext) -> str:
       {"properties": {"url": {"type": "string"}, "machine": M}, "required": ["url"]},
       category="browser", summarize=lambda a: f"open {a.get('url')}")
 async def browser_open(ctx: ToolContext, url: str, machine: str = "browser") -> ToolResult:
+    if re.search(r"^(https?://)?([\w-]+\.)?(google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com/\?|search\.yahoo\.com/search)", url.strip(), re.I):
+        return ToolResult("Don't search through the browser (slow, and search engines block it). Use search_web, "
+                          "or answer from what you know.", is_error=True)
+
     async def f(s: BrowserSession):
         await s.goto(url)
     return await _act(ctx, machine, "gui", "browser", f)

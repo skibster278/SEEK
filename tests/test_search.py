@@ -41,7 +41,7 @@ async def test_search_reports_all_engines_when_nothing_found(monkeypatch):
     fn = getattr(web.search_web, "fn", web.search_web)
     res = await fn(ToolContext.__new__(ToolContext), "zzzz")
     text = res.as_blocks()[0]["text"]
-    assert "No results from any search engine" in text and "bing" in text
+    assert "Search is not returning anything" in text and "bing" in text
 
 
 async def test_slow_engine_does_not_delay_a_fast_one(monkeypatch):
