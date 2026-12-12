@@ -12,6 +12,7 @@ const S = {
   token: '', tasks: new Map(), current: null, settings: {}, backends: [], machines: [], tools: [], vault: [],
   taskState: {}, voiceState: 'idle', stream: null, thinkEl: null, chips: new Map(), acts: new Map(),
   lastAssistant: {}, screenMachine: 'browser', pendingAttachments: [], evalsCache: [], pushStatus: 'checking',
+  ttsVoices: [],
 };
 const PRICES = { // USD per million tokens [input, output]; cache reads 0.1x, writes 1.25x input
   'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-fable-5-2': [8, 40], 'claude-fable-5-1': [10, 50],
@@ -66,6 +67,7 @@ const voice = new Voice({
   onInterim: (t) => { $('#input').value = t; autosize(); },
   onFinal: (t) => { $('#input').value = t; send(); },
   onLevel: (v) => core.setAudioLevel(v),
+  getToken: () => S.token,
   onState: (st, err) => {
     S.voiceState = st === 'error' ? 'idle' : st;
     $('#mic').classList.toggle('listening', st === 'listening');
@@ -558,11 +560,19 @@ function renderSettings() {
     <div class="row"><label>code timeout (s)</label><input type="number" data-s="code.timeout_s" value="${s.code.timeout_s}"></div>
     <div class="row"><label>search provider</label><select data-s="search.provider"><option ${s.search.provider === 'duckduckgo' ? 'selected' : ''}>duckduckgo</option><option ${s.search.provider === 'brave' ? 'selected' : ''}>brave</option></select></div></div>
   <div class="card"><h4>VOICE & DISPLAY</h4>
-    <div class="row"><label>voice</label><select data-s="voice.voice_name"><option value="">auto</option>${voices.map((v) => `<option ${s.voice.voice_name === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+    <div class="row"><label>voice engine</label><select data-s="voice.engine">
+      <option value="browser" ${s.voice.engine !== 'neural' ? 'selected' : ''}>device (instant, offline, robotic)</option>
+      <option value="neural" ${s.voice.engine === 'neural' ? 'selected' : ''}>realistic (free, needs network)</option>
+    </select></div>
+    ${s.voice.engine === 'neural'
+      ? `<div class="row"><label>realistic voice</label><select data-s="voice.neural_voice">${S.ttsVoices.map((v) => `<option value="${v.name}" ${s.voice.neural_voice === v.name ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>`
+      : `<div class="row"><label>voice</label><select data-s="voice.voice_name"><option value="">auto</option>${voices.map((v) => `<option ${s.voice.voice_name === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>`}
     <div class="row"><label>rate</label><input type="number" step="0.05" data-s="voice.rate" value="${s.voice.rate}"></div>
     <div class="row"><label>pitch</label><input type="number" step="0.05" data-s="voice.pitch" value="${s.voice.pitch}"></div>
     <div class="row"><label>3D quality</label><select data-s="ui.quality">${['auto', 'high', 'low'].map((o) => `<option ${s.ui.quality === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
-    <div class="dim small-note" style="padding:0">Voice uses your browser's speech engines${voice.sttSupported ? '' : ' (speech recognition unavailable here: use Chrome or Edge)'}.</div></div>
+    <div class="dim small-note" style="padding:0">${s.voice.engine === 'neural'
+      ? 'Realistic voice streams from SEEK\'s server using Microsoft Edge\'s free neural voices — no key, no account. Falls back to the device voice automatically if the server can\'t reach it.'
+      : `Voice uses your browser's speech engines${voice.sttSupported ? '' : ' (speech recognition unavailable here: use Chrome or Edge)'}.`}</div></div>
   <div class="card"><h4>PHONE</h4>
     <div class="dim small-note" style="padding:0 0 6px">On your iPhone: open this page in Safari, tap Share, then "Add to Home Screen". SEEK then opens
       full-screen like an app. This needs SEEK reachable over HTTPS or on the phone's own localhost
@@ -595,6 +605,7 @@ $('#settings').addEventListener('change', async (e) => {
   S.settings = await patch('/api/settings', patchObj);
   applySettings();
   if (patchObj.backend) { const st = await api('/api/state'); S.backends = st.backends; renderSettings(); }
+  else if (patchObj.voice?.engine) renderSettings();
   toast('Saved.', 'info', 1500);
 });
 function applySettings() {
@@ -617,6 +628,7 @@ async function boot() {
   let st;
   try { st = await api('/api/state'); } catch { return; }
   S.settings = st.settings; S.backends = st.backends; S.machines = st.machines; S.tools = st.tools; S.vault = st.vault; S.pluginErrors = st.plugin_errors;
+  S.ttsVoices = st.tts_voices || [];
   st.tasks.forEach((t) => S.tasks.set(t.id, t));
   st.tasks.filter((t) => ['running', 'waiting'].includes(t.status)).forEach((t) => (S.taskState[t.id] = t.status === 'waiting' ? 'waiting' : 'thinking'));
   applySettings(); renderTasks(); renderScreenSelect(); renderMachines(); renderTools(); updateCoreState();

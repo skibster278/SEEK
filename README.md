@@ -81,9 +81,13 @@ Everything below is implemented and covered by the automated tests, except where
   for the task, or deny with a note). Credentials live in an encrypted vault that the model can never
   read; `type_secret` enters them and outputs are scrubbed. Every action is audit-logged. The server
   binds to localhost and requires a token.
-- **Voice:** push-to-talk or continuous conversation mode with barge-in, using the browser's speech
-  engines. Replies are spoken with code and URLs stripped out, and the orb reacts to your microphone
-  level.
+- **Voice:** push-to-talk or continuous conversation mode with barge-in. Replies are spoken with code
+  and URLs stripped out, and the orb reacts to your microphone level. Two TTS engines, switchable in
+  Settings → Voice: the browser's own speech engine (instant, offline, robotic), or a free realistic
+  voice (Microsoft Edge's neural "read aloud" voices via `edge-tts` — no key, no account; British
+  male `en-GB-RyanNeural` by default, several other accents/genders available), streamed from the
+  server over `/api/tts` and falling back to the browser voice automatically if that network path
+  isn't reachable.
 - **3D interface:** a Three.js intelligence core (shader-displaced fresnel sphere, particle field,
   orbital rings) whose color and motion follow SEEK's state (idle, thinking, acting, waiting,
   speaking, error). Pulses fire on tool calls and satellites mark running tasks. It needs no
@@ -116,6 +120,10 @@ Everything below is implemented and covered by the automated tests, except where
   Run SEEK inside a VM or container if you want isolation.
 - Voice input relies on the browser's Web Speech API (Chrome, Edge or Safari; not Firefox).
   There is no wake word yet.
+- The realistic voice engine needs the server to reach `speech.platform.bing.com` outbound. It's
+  free and unofficial (reverse-engineered from Edge's own "read aloud" feature, not a published,
+  supported API), so it can change or go down without notice — that's why the fallback to the
+  browser voice is automatic, not optional.
 - Claude still applies Anthropic's own usage policies. SEEK adds no topic restrictions of its own and
   is instructed to answer directly without lecturing. If the provider declines a request, SEEK says
   that plainly. A local backend puts that layer under your control.

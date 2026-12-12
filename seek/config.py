@@ -51,7 +51,13 @@ DEFAULTS: dict[str, Any] = {
     # or "ask_external" (only actions on remote machines / accounts).
     "approvals": {"mode": "ask", "timeout_s": 300},
     "code": {"timeout_s": 120, "python": "python3"},
-    "voice": {"tts": True, "rate": 1.02, "pitch": 0.9, "voice_name": ""},
+    "voice": {
+        "tts": True, "rate": 1.02, "pitch": 0.9, "voice_name": "",
+        # "browser" uses the device's built-in speech engine (robotic but instant, offline).
+        # "neural" uses the free Microsoft Edge read-aloud voices via edge-tts (realistic,
+        # needs network, no key). neural_voice is one of seek.tts.VOICES.
+        "engine": "browser", "neural_voice": "en-GB-RyanNeural",
+    },
     "ui": {"quality": "auto"},  # auto | high | low
     "search": {"provider": "duckduckgo"},  # duckduckgo | brave (needs BRAVE_API_KEY)
     # Who SEEK works for. Instructions are standing orders added to the system prompt verbatim.

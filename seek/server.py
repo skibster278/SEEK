@@ -67,11 +67,14 @@ async def auth(request: Request, call_next):
 # ---- state -----------------------------------------------------------------
 @app.get("/api/state")
 async def state():
+    from .tts import VOICES
+
     backends = await asyncio.to_thread(describe_backends)
     return {
         "version": __version__,
         "settings": settings.all(),
         "backends": backends,
+        "tts_voices": VOICES,
         "tasks": tasks.list(),
         "machines": machines.list(),
         "tools": tools_list(),
@@ -389,6 +392,22 @@ async def get_file(path: str):
     if not p.is_relative_to(WORKSPACE_DIR.resolve()) or not p.is_file():
         raise HTTPException(404)
     return FileResponse(p)
+
+
+# ---- voice -------------------------------------------------------------------
+@app.post("/api/tts")
+async def tts(body: dict = Body(...)):
+    from .tts import synthesize
+
+    text = (body.get("text") or "").strip()[:2000]
+    if not text:
+        raise HTTPException(400, "text required")
+    try:
+        audio = await synthesize(text, voice=body.get("voice"), rate=float(body.get("rate", 1.0)),
+                                 pitch=float(body.get("pitch", 1.0)))
+    except Exception as e:
+        raise HTTPException(502, f"TTS failed: {e}")
+    return Response(content=audio, media_type="audio/mpeg")
 
 
 # ---- evals & learning --------------------------------------------------------

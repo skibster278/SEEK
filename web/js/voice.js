@@ -1,13 +1,16 @@
-// Voice I/O using the browser's built-in speech engines (no keys, no server round-trip).
-// STT: Web Speech API (Chrome, Edge, Safari). TTS: speechSynthesis (all modern browsers).
+// Voice I/O. STT: Web Speech API (Chrome, Edge, Safari). TTS: either the browser's
+// built-in speechSynthesis (no keys, no server round-trip, robotic) or SEEK's free
+// /api/tts endpoint (Microsoft Edge's neural "read aloud" voices — realistic, needs
+// the server and a network path out, e.g. a British male voice by default).
 export class Voice {
-  constructor({ onFinal, onInterim, onState, onLevel }) {
+  constructor({ onFinal, onInterim, onState, onLevel, getToken }) {
     this.onFinal = onFinal; this.onInterim = onInterim; this.onState = onState; this.onLevel = onLevel;
+    this.getToken = getToken;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.sttSupported = !!SR;
     this.ttsSupported = 'speechSynthesis' in window;
     this.listening = false; this.speaking = false;
-    this.settings = { rate: 1.02, pitch: 0.9, voice_name: '' };
+    this.settings = { rate: 1.02, pitch: 0.9, voice_name: '', engine: 'browser', neural_voice: 'en-GB-RyanNeural' };
     if (SR) {
       this.rec = new SR();
       this.rec.lang = navigator.language || 'en-US';
@@ -76,9 +79,14 @@ export class Voice {
   }
 
   speak(md, onDone) {
-    if (!this.ttsSupported) return onDone?.();
     const text = Voice.speakable(md); if (!text) return onDone?.();
-    speechSynthesis.cancel();
+    this.stopSpeaking();
+    if (this.settings.engine === 'neural') return this._speakNeural(text, onDone);
+    if (!this.ttsSupported) return onDone?.();
+    this._speakBrowser(text, onDone);
+  }
+
+  _speakBrowser(text, onDone) {
     const u = new SpeechSynthesisUtterance(text);
     u.voice = this.pickVoice(); u.rate = this.settings.rate; u.pitch = this.settings.pitch;
     u.onstart = () => { this.speaking = true; this.onState?.('speaking'); };
@@ -87,5 +95,34 @@ export class Voice {
     u.onend = end; u.onerror = end;
     speechSynthesis.speak(u);
   }
-  stopSpeaking() { if (this.ttsSupported && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel(); this.speaking = false; }
+
+  async _speakNeural(text, onDone) {
+    this.onState?.('speaking');
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.getToken?.() || ''}` },
+        body: JSON.stringify({ text, voice: this.settings.neural_voice, rate: this.settings.rate, pitch: this.settings.pitch }),
+      });
+      if (!res.ok) throw new Error(`tts request failed (${res.status})`);
+      const url = URL.createObjectURL(await res.blob());
+      const audio = new Audio(url);
+      this._neuralAudio = audio;
+      this.speaking = true;
+      const level = () => { if (!this.speaking) return; this.onLevel?.(0.4 + Math.random() * 0.5); this._neuralRaf = requestAnimationFrame(level); };
+      level();
+      const end = () => { this.speaking = false; this.onState?.('idle'); URL.revokeObjectURL(url); onDone?.(); };
+      audio.onended = end; audio.onerror = end;
+      await audio.play();
+    } catch (e) {
+      console.warn('Neural voice failed, falling back to the browser voice:', e);
+      if (this.ttsSupported) this._speakBrowser(text, onDone); else { this.speaking = false; this.onState?.('idle'); onDone?.(); }
+    }
+  }
+
+  stopSpeaking() {
+    if (this._neuralAudio) { this._neuralAudio.pause(); this._neuralAudio = null; cancelAnimationFrame(this._neuralRaf); }
+    if (this.ttsSupported && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
+    this.speaking = false;
+  }
 }
