@@ -335,3 +335,59 @@ async def test_discovers_usable_model_when_configured_ones_are_unavailable(fake_
     await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}], [], _Sink(), asyncio.Event())
     assert [c["body"]["model"] for c in CALLS] == ["accounts/x/models/spare-model"]
     groq_backend._cooldown.clear(); groq_backend._working.clear()
+
+
+def test_smart_routing_heuristic_and_user_text_extraction():
+    from seek.models.groq_backend import last_user_text, needs_smart_model
+    assert not needs_smart_model("hey what's up") and not needs_smart_model("who is Paul Bettany?")
+    assert needs_smart_model("help me debug this python function") and needs_smart_model("compare React and Vue")
+    assert needs_smart_model("word " * 50)
+    msgs = [
+        {"role": "user", "content": [{"type": "text", "text": "<context>time</context>"}, {"type": "text", "text": "debug my code"}]},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "1", "name": "t", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "ok"}]},
+    ]
+    assert last_user_text(msgs) == "debug my code"   # tool-result turns don't change the decision
+
+
+async def test_smart_routing_picks_strong_model_first_on_fireworks(monkeypatch):
+    from seek.models import groq_backend as g
+    CALLS.clear(); g._cooldown.clear(); g._working.clear()
+    monkeypatch.setenv("FIREWORKS_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "other")
+    monkeypatch.setattr(g, "SMART_MODEL", "accounts/fireworks/models/kimi-k3")
+    b = GroqBackend()  # Fireworks via env, default (unpinned) model
+    assert "fireworks.ai" in b.base_url and b.model == g.FIREWORKS_MODELS[0]
+
+    async def fake_once(self, model, *a, **k):
+        CALLS.append({"body": {"model": model}})
+        return g.TurnResult([{"type": "text", "text": "ok"}], "end_turn", {}, model)
+    monkeypatch.setattr(GroqBackend, "_turn_once", fake_once)
+
+    hard = [{"role": "user", "content": [{"type": "text", "text": "please debug my function"}]}]
+    easy = [{"role": "user", "content": [{"type": "text", "text": "hi there"}]}]
+    r1 = await b.turn("s", hard, [], _Sink(), asyncio.Event())
+    r2 = await b.turn("s", easy, [], _Sink(), asyncio.Event())
+    assert r1.model == "accounts/fireworks/models/kimi-k3"
+    assert r2.model == b.model and r2.model != r1.model
+
+
+async def test_fireworks_failure_falls_back_to_groq(monkeypatch):
+    from seek.models import groq_backend as g
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk")
+    b = GroqBackend()
+    assert "fireworks.ai" in b.base_url and b._backup() is not None and "groq.com" in b._backup().base_url
+    seen = []
+
+    async def chain(self, *a, **k):
+        seen.append(self.base_url)
+        if "fireworks" in self.base_url:
+            raise BackendError("fireworks down", retryable=True)
+        return g.TurnResult([{"type": "text", "text": "from groq"}], "end_turn", {}, "m")
+    monkeypatch.setattr(GroqBackend, "_turn_chain", chain)
+    r = await b.turn("s", [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], [], _Sink(), asyncio.Event())
+    assert r.content[0]["text"] == "from groq" and len(seen) == 2
+    monkeypatch.delenv("GROQ_API_KEY")
+    with pytest.raises(BackendError):
+        await b.turn("s", [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], [], _Sink(), asyncio.Event())

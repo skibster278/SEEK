@@ -11,7 +11,9 @@ Like Anthropic's backend, the API key comes from the environment, never from set
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import time
 import uuid
 
@@ -19,6 +21,8 @@ import httpx2 as httpx
 
 from ..config import settings
 from .base import Backend, BackendError, TurnResult
+
+log = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
@@ -142,6 +146,32 @@ def to_openai(system: str, messages: list[dict]) -> list[dict]:
     return out
 
 
+SMART_MODEL = "accounts/fireworks/models/kimi-k3"  # slower (~2s to first word) but the strongest reasoner here
+_HARD = re.compile(
+    r"\b(code|coding|program|script|function|bug|debug|algorithm|regex|sql|analy[sz]e|analysis|compare|versus|"
+    r"strategy|plan|essay|proof|prove|derive|calculate|equation|research|summari[sz]e|in detail|step by step|"
+    r"pros and cons|trade-?offs?|architecture|think (hard|carefully|deeply)|be smart|really think|should i)\b", re.I)
+
+
+def last_user_text(messages: list[dict]) -> str:
+    """The user's actual words for the current request (skips tool results and the <context> block)."""
+    for m in reversed(messages):
+        if m.get("role") != "user" or not isinstance(m.get("content"), list):
+            continue
+        texts = [b.get("text", "") for b in m["content"] if b.get("type") == "text"
+                 and not b.get("text", "").lstrip().startswith("<context")
+                 and not b.get("text", "").startswith("[Tool budget")]
+        if texts and not all(b.get("type") == "tool_result" for b in m["content"]):
+            return texts[-1]
+    return ""
+
+
+def needs_smart_model(text: str) -> bool:
+    """Casual chat and simple facts stay on the fast model; hard or long requests get the strong one."""
+    t = (text or "").strip()
+    return len(t.split()) > 45 or bool(_HARD.search(t))
+
+
 class GroqBackend(Backend):
     name = "groq"
     supports_images = False
@@ -192,11 +222,31 @@ class GroqBackend(Backend):
         raise BackendError("Groq free-tier rate limit hit on every model — waiting for one to free up.",
                            retryable=True, retry_after=max(1.0, wait))
 
+    def _backup(self) -> "GroqBackend | None":
+        """If Fireworks is the main provider and a Groq key is also configured, Groq is the safety net."""
+        if "fireworks.ai" in self.base_url and os.environ.get("GROQ_API_KEY"):
+            return GroqBackend(model=DEFAULT_MODEL, base_url=DEFAULT_BASE_URL)
+        return None
+
     async def turn(self, system, messages, tools, sink, cancel) -> TurnResult:
+        try:
+            return await self._turn_chain(system, messages, tools, sink, cancel)
+        except BackendError as e:
+            backup = self._backup()
+            if backup is None:
+                raise
+            log.warning("primary provider failed (%s); falling back to Groq", e)
+            return await backup._turn_chain(system, messages, tools, sink, cancel)
+
+    async def _turn_chain(self, system, messages, tools, sink, cancel) -> TurnResult:
         key = self._api_key()
         if not key:
             raise BackendError("No GROQ_API_KEY set. Get a free key at console.groq.com.")
         waits, detail, gone = [], "", []
+        # Smart routing (Fireworks, model not pinned by the user): fast model by default, the strong
+        # one for hard/long requests. Everything else about the chain (fallbacks, cooldowns) is unchanged.
+        smart_first = ("fireworks.ai" in self.base_url and self.model == FIREWORKS_MODELS[0]
+                       and settings.get("groq.smart_routing", True) and needs_smart_model(last_user_text(messages)))
 
         async def attempt(model):
             nonlocal detail
@@ -212,7 +262,10 @@ class GroqBackend(Backend):
                 return None
 
         tried = set()
-        for model in self._chain():
+        chain = self._chain()
+        if smart_first:
+            chain = [SMART_MODEL] + [m for m in chain if m != SMART_MODEL]
+        for model in chain:
             tried.add(model)
             if (r := await attempt(model)) is not None:
                 return r

@@ -144,3 +144,14 @@ Everything below is implemented and covered by the automated tests, except where
 
 `Enter` send · `Shift+Enter` newline · `Esc` stop current task / silence voice · `Esc Esc` stop
 everything · `Ctrl+K` new task · `Ctrl+M` talk
+
+
+## Voice-first behavior (v0.4.x)
+
+- **Speaks as it writes** — sentence by sentence, replies are brief (about 30 words) unless you ask for detail.
+- **Cut him off** — tap the mic (a red stop square while he talks/works) or the empty screen.
+- **Smart routing** (Fireworks) — a fast model for chat and simple facts, `kimi-k3` automatically for hard or long
+  requests (code, analysis, comparisons, planning, "think hard"). Pin a model in Settings to disable routing.
+- **Safety net** — if the main provider fails and `GROQ_API_KEY` is also set, SEEK falls back to Groq.
+- **Tool budget** — in voice mode SEEK stops searching after 4 tool rounds or 40s and answers with what it has.
+- **Opens apps** — `open_app` puts an "Open Spotify" style button on your phone to tap.
