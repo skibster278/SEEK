@@ -28,6 +28,7 @@
   </div>
   <div class="top-actions">
     <span class="state-pill" id="state-pill">IDLE</span>
+    <button class="icon-btn small" id="minimal-toggle" title="Voice-only mode: hide the chat, just the orb and mic. A preview window appears automatically while the browser/screen is in use.">◎</button>
     <button class="btn danger" id="stop-all" title="Stop every running task and live view (Esc twice)">■ STOP ALL</button>
   </div>
 </header>
@@ -67,7 +68,6 @@
       </div>
       <div class="hint-row">
         <label class="toggle"><input type="checkbox" id="convo"> conversation mode</label>
-        <label class="toggle"><input type="checkbox" id="speak" checked> speak replies</label>
         <span id="voice-status" class="dim"></span>
       </div>
     </div>
@@ -115,6 +115,8 @@
     <div class="tab" id="tab-settings"><div id="settings" class="scroll"></div></div>
   </aside>
 </main>
+
+<div id="minimal-screen-overlay" hidden><img id="minimal-screen-img" alt=""></div>
 
 <div id="approvals"></div>
 <div id="toasts"></div>

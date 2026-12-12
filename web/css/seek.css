@@ -270,3 +270,25 @@ select option { background: var(--panel-solid); }
      or its own min-content width forces the single-column mobile grid track to overflow) */
   #stop-all { white-space: nowrap; font-size: 9.5px; padding: 6px 8px; }
 }
+
+/* ---------- minimal (voice-only) mode: just the orb and the mic, no chat text ---------- */
+#minimal-toggle { font-size: 17px; line-height: 1; color: var(--dim); }
+#minimal-toggle.active { background: rgba(54,224,255,.22); border-color: var(--accent); color: var(--accent); box-shadow: 0 0 14px rgba(54,224,255,.4); }
+body.minimal #left, body.minimal #right, body.minimal #transcript, body.minimal #attachments,
+body.minimal #composer .row #attach, body.minimal #composer .row #input, body.minimal #composer .row #send {
+  display: none;
+}
+body.minimal #layout { grid-template-columns: 1fr; }
+body.minimal #center { justify-content: flex-end; align-items: center; height: 100%; }
+body.minimal #composer { background: transparent; border: 0; box-shadow: none; width: auto; }
+body.minimal #composer .row { justify-content: center; }
+body.minimal .hint-row { justify-content: center; }
+
+/* floating preview of what SEEK's browser/screen is doing, shown only while something is happening
+   — minimal mode hides the full Screen tab, so without this there would be no visual sign at all
+   that a browser window opened */
+#minimal-screen-overlay { position: fixed; z-index: 6; right: 18px; bottom: 110px; width: min(38vw, 360px);
+  border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; background: #000;
+  box-shadow: 0 10px 40px rgba(0,0,0,.6), 0 0 24px rgba(54,224,255,.2); transition: opacity .3s; }
+#minimal-screen-overlay img { display: block; width: 100%; height: auto; }
+@media (max-width: 480px) { #minimal-screen-overlay { right: 10px; bottom: 150px; width: min(60vw, 280px); } }

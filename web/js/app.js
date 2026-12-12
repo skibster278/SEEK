@@ -12,8 +12,23 @@ const S = {
   token: '', tasks: new Map(), current: null, settings: {}, backends: [], machines: [], tools: [], vault: [],
   taskState: {}, voiceState: 'idle', stream: null, thinkEl: null, chips: new Map(), acts: new Map(),
   lastAssistant: {}, screenMachine: 'browser', pendingAttachments: [], evalsCache: [], pushStatus: 'checking',
-  ttsVoices: [],
+  ttsVoices: [], minimal: false, minimalScreenTimer: null,
 };
+
+// Browsers refuse programmatic audio (speechSynthesis AND <audio>) until a real user gesture has
+// happened on the page; SEEK's own speech starts later, from a websocket event, with no gesture of
+// its own. Unlock both engines on the very first tap/click anywhere, once — otherwise voice replies
+// can silently fail to play on a first visit, especially on phones.
+let audioUnlocked = false;
+function unlockAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  try {
+    if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
+    const a = new Audio(); a.volume = 0; a.play()?.catch(() => {});
+  } catch { /* best-effort unlock */ }
+}
+addEventListener('pointerdown', unlockAudio, { once: true });
 const PRICES = { // USD per million tokens [input, output]; cache reads 0.1x, writes 1.25x input
   'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-fable-5-2': [8, 40], 'claude-fable-5-1': [10, 50],
   'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-4-8': [5, 25],
@@ -147,7 +162,7 @@ function handle(ev) {
 function runFinished(tid, status) {
   if (tid !== S.current || status !== 'idle') return;
   const text = S.lastAssistant[tid];
-  if (text && $('#speak').checked && S.settings.voice?.tts !== false) {
+  if (text && S.settings.voice?.tts !== false) {
     voice.speak(text, () => { if ($('#convo').checked) setTimeout(() => voice.listen(), 250); });
   } else if ($('#convo').checked) voice.listen();
   addRating(tid);
@@ -375,7 +390,29 @@ function showScreen(ev) {
   $('#screen-empty').style.display = 'none';
   if (ev.url && document.activeElement !== $('#screen-url')) $('#screen-url').value = ev.url;
   if (ev.task_id && activeTab() !== 'screen') $('[data-tab=screen]').classList.add('badge');
+  if (S.minimal) minimalScreenShow(ev.image);
 }
+
+// ---------------------------------------------------------------- minimal (voice-only) mode
+function setMinimal(on) {
+  S.minimal = on;
+  document.body.classList.toggle('minimal', on);
+  $('#minimal-toggle').classList.toggle('active', on);
+  $('#minimal-toggle').title = on
+    ? 'Exit voice-only mode'
+    : 'Voice-only mode: hide the chat, just the orb and mic. A preview window appears automatically while the browser/screen is in use.';
+  if (!on) { $('#minimal-screen-overlay').hidden = true; clearTimeout(S.minimalScreenTimer); }
+}
+function minimalScreenShow(image) {
+  $('#minimal-screen-img').src = `data:image/jpeg;base64,${image}`;
+  $('#minimal-screen-overlay').hidden = false;
+  clearTimeout(S.minimalScreenTimer);
+  S.minimalScreenTimer = setTimeout(() => { $('#minimal-screen-overlay').hidden = true; }, 6000);
+}
+$('#minimal-toggle').onclick = async () => {
+  setMinimal(!S.minimal);
+  S.settings = await patch('/api/settings', { ui: { minimal: S.minimal } });
+};
 function clickMark(x, y) {
   const img = $('#screen-img'); if (!img.src) return;
   const w = +img.dataset.w || img.naturalWidth, hh = +img.dataset.h || img.naturalHeight;
@@ -560,6 +597,7 @@ function renderSettings() {
     <div class="row"><label>code timeout (s)</label><input type="number" data-s="code.timeout_s" value="${s.code.timeout_s}"></div>
     <div class="row"><label>search provider</label><select data-s="search.provider"><option ${s.search.provider === 'duckduckgo' ? 'selected' : ''}>duckduckgo</option><option ${s.search.provider === 'brave' ? 'selected' : ''}>brave</option></select></div></div>
   <div class="card"><h4>VOICE & DISPLAY</h4>
+    <div class="row"><label class="toggle"><input type="checkbox" data-s="voice.tts" ${s.voice.tts !== false ? 'checked' : ''}> speak replies out loud</label></div>
     <div class="row"><label>voice engine</label><select data-s="voice.engine">
       <option value="browser" ${s.voice.engine !== 'neural' ? 'selected' : ''}>device (instant, offline, robotic)</option>
       <option value="neural" ${s.voice.engine === 'neural' ? 'selected' : ''}>realistic (free, needs network)</option>
@@ -631,7 +669,7 @@ async function boot() {
   S.ttsVoices = st.tts_voices || [];
   st.tasks.forEach((t) => S.tasks.set(t.id, t));
   st.tasks.filter((t) => ['running', 'waiting'].includes(t.status)).forEach((t) => (S.taskState[t.id] = t.status === 'waiting' ? 'waiting' : 'thinking'));
-  applySettings(); renderTasks(); renderScreenSelect(); renderMachines(); renderTools(); updateCoreState();
+  applySettings(); setMinimal(!!S.settings.ui?.minimal); renderTasks(); renderScreenSelect(); renderMachines(); renderTools(); updateCoreState();
   (st.approvals || []).forEach(showApproval);
   connect();
   registerServiceWorker();
