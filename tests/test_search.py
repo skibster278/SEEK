@@ -42,3 +42,22 @@ async def test_search_reports_all_engines_when_nothing_found(monkeypatch):
     res = await fn(ToolContext.__new__(ToolContext), "zzzz")
     text = res.as_blocks()[0]["text"]
     assert "No results from any search engine" in text and "bing" in text
+
+
+async def test_slow_engine_does_not_delay_a_fast_one(monkeypatch):
+    import asyncio
+    import time
+
+    async def slow(q, n):
+        await asyncio.sleep(5)
+        return [{"title": "slow", "url": "https://slow.test", "snippet": ""}]
+
+    async def fast(q, n):
+        return [{"title": "fast", "url": "https://fast.test", "snippet": ""}]
+    monkeypatch.setattr(web, "_ddg", slow)
+    monkeypatch.setattr(web, "_ddg_lite", slow)
+    monkeypatch.setattr(web, "_bing", fast)
+    fn = getattr(web.search_web, "fn", web.search_web)
+    t = time.time()
+    res = await fn(ToolContext.__new__(ToolContext), "x")
+    assert time.time() - t < 1.5 and "fast.test" in res.as_blocks()[0]["text"]

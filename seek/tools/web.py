@@ -5,6 +5,7 @@ these local tools are the portable versions (and what local models use).
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import os
 import re
@@ -34,7 +35,7 @@ def html_to_text(raw: str) -> tuple[str, str]:
 
 
 async def _ddg(query: str, n: int) -> list[dict]:
-    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA}, follow_redirects=True) as c:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8, connect=4), headers={"User-Agent": UA}, follow_redirects=True) as c:
         r = await c.post("https://html.duckduckgo.com/html/", data={"q": query})
         r.raise_for_status()
     results = []
@@ -62,7 +63,7 @@ def _clean(s: str) -> str:
 
 
 async def _ddg_lite(query: str, n: int) -> list[dict]:
-    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA}, follow_redirects=True) as c:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8, connect=4), headers={"User-Agent": UA}, follow_redirects=True) as c:
         r = await c.post("https://lite.duckduckgo.com/lite/", data={"q": query})
         r.raise_for_status()
     return parse_ddg_lite(r.text, n)
@@ -103,7 +104,7 @@ def _bing_target(href: str) -> str:
 
 
 async def _bing(query: str, n: int) -> list[dict]:
-    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"},
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8, connect=4), headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"},
                                  follow_redirects=True) as c:
         r = await c.get("https://www.bing.com/search", params={"q": query, "count": max(n, 10)})
         r.raise_for_status()
@@ -149,16 +150,28 @@ async def search_web(ctx: ToolContext, query: str, count: int = 5) -> ToolResult
     # requests from cloud servers, and "no results" there was a common cause of SEEK giving up.
     chain = ([("brave", _brave)] if provider == "brave" else []) + [
         ("duckduckgo", _ddg), ("duckduckgo-lite", _ddg_lite), ("bing", _bing)]
+    # Race them: all engines start at once and the first to return results wins, so a slow or
+    # blocked engine no longer adds its whole timeout to the wait (they used to run one by one).
     results, errors = [], []
-    for name, fn in chain:
-        try:
-            results = await fn(query, count)
-        except Exception as e:  # noqa: BLE001 - any engine failure just means try the next one
-            errors.append(f"{name}: {type(e).__name__}")
-            continue
-        if results:
-            break
-        errors.append(f"{name}: no results")
+    tasks = {asyncio.ensure_future(asyncio.wait_for(fn(query, count), timeout=9)): name for name, fn in chain}
+    pending = set(tasks)
+    try:
+        while pending and not results:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            # prefer the earliest engine in `chain` if several finish together
+            for t in sorted(done, key=lambda x: [n for n, _ in chain].index(tasks[x])):
+                try:
+                    got = t.result()
+                except Exception as e:  # noqa: BLE001 - any engine failure just means rely on the others
+                    errors.append(f"{tasks[t]}: {type(e).__name__}")
+                    continue
+                if got and not results:
+                    results = got
+                elif not got:
+                    errors.append(f"{tasks[t]}: no results")
+    finally:
+        for t in pending:
+            t.cancel()
     if not results:
         return ToolResult("No results from any search engine (" + "; ".join(errors) + "). Try different or shorter "
                           "keywords, or fetch_url a specific site directly.", is_error=bool(errors and all("no results" not in e for e in errors)))
@@ -183,7 +196,7 @@ async def fetch_url(ctx: ToolContext, url: str, offset: int = 0, max_chars: int 
     if not re.match(r"^https?://", url):
         return ToolResult("Only http(s) URLs are supported.", is_error=True)
     try:
-        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": UA}, follow_redirects=True) as c:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12, connect=5), headers={"User-Agent": UA}, follow_redirects=True) as c:
             r = await c.get(url)
     except Exception as e:
         return ToolResult(f"Fetch failed: {e}", is_error=True)
