@@ -1,6 +1,8 @@
 """Core tools: planning, memory, visualizations and sub-tasks."""
 from __future__ import annotations
 
+import re
+
 import json
 
 from ..db import get_db
@@ -138,6 +140,102 @@ Use it whenever numbers, comparisons or results are easier to grasp visually."""
 async def show_visual(ctx: ToolContext, kind: str, title: str, data: dict) -> str:
     ctx.emit("visual", kind=kind, title=title, data=data)
     return f"Displayed {kind} '{title}'."
+
+
+# App name -> (label, URL to open, optional search template with {q}). Custom schemes and universal
+# links that iOS/Android open in the installed app. Only these (plus plain http(s)/tel/sms/mailto)
+# are ever sent to the phone, so the model can't push an arbitrary scheme at the user.
+APP_LINKS: dict[str, tuple[str, str, str]] = {
+    "spotify": ("Spotify", "spotify://", "spotify:search:{q}"),
+    "youtube": ("YouTube", "youtube://", "youtube://www.youtube.com/results?search_query={q}"),
+    "youtube music": ("YouTube Music", "youtubemusic://", ""),
+    "apple music": ("Music", "music://", "music://music.apple.com/search?term={q}"),
+    "music": ("Music", "music://", "music://music.apple.com/search?term={q}"),
+    "podcasts": ("Podcasts", "podcasts://", ""),
+    "netflix": ("Netflix", "nflx://", ""),
+    "maps": ("Maps", "maps://", "maps://?q={q}"),
+    "apple maps": ("Maps", "maps://", "maps://?q={q}"),
+    "google maps": ("Google Maps", "comgooglemaps://", "comgooglemaps://?q={q}"),
+    "waze": ("Waze", "waze://", "waze://?q={q}"),
+    "uber": ("Uber", "uber://", ""),
+    "lyft": ("Lyft", "lyft://", ""),
+    "messages": ("Messages", "sms://", ""),
+    "imessage": ("Messages", "sms://", ""),
+    "phone": ("Phone", "tel://", ""),
+    "facetime": ("FaceTime", "facetime://", ""),
+    "mail": ("Mail", "mailto:", ""),
+    "gmail": ("Gmail", "googlegmail://", ""),
+    "whatsapp": ("WhatsApp", "whatsapp://", ""),
+    "telegram": ("Telegram", "tg://", ""),
+    "discord": ("Discord", "discord://", ""),
+    "slack": ("Slack", "slack://", ""),
+    "zoom": ("Zoom", "zoomus://", ""),
+    "instagram": ("Instagram", "instagram://", ""),
+    "tiktok": ("TikTok", "tiktok://", ""),
+    "snapchat": ("Snapchat", "snapchat://", ""),
+    "twitter": ("X", "twitter://", ""),
+    "x": ("X", "twitter://", ""),
+    "reddit": ("Reddit", "reddit://", ""),
+    "facebook": ("Facebook", "fb://", ""),
+    "venmo": ("Venmo", "venmo://", ""),
+    "cash app": ("Cash App", "cashme://", ""),
+    "paypal": ("PayPal", "paypal://", ""),
+    "calendar": ("Calendar", "calshow://", ""),
+    "notes": ("Notes", "mobilenotes://", ""),
+    "reminders": ("Reminders", "x-apple-reminderkit://", ""),
+    "photos": ("Photos", "photos-redirect://", ""),
+    "camera": ("Camera", "camera://", ""),
+    "wallet": ("Wallet", "shoebox://", ""),
+    "files": ("Files", "shareddocuments://", ""),
+    "shortcuts": ("Shortcuts", "shortcuts://", ""),
+    "health": ("Health", "x-apple-health://", ""),
+    "app store": ("App Store", "itms-apps://", "itms-apps://search.itunes.apple.com/WebObjects/MZSearch.woa/wa/search?media=software&term={q}"),
+    "chrome": ("Chrome", "googlechrome://", ""),
+    "safari": ("Safari", "https://www.google.com", ""),
+    "google": ("Google", "https://www.google.com", "https://www.google.com/search?q={q}"),
+}
+_OPEN_OK_SCHEMES = ("http:", "https:", "tel:", "sms:", "mailto:", "facetime:")
+
+
+@tool(
+    "open_app",
+    """Open an app (or a link) on the USER'S phone/device. SEEK itself runs in the cloud and cannot start
+apps, so this puts a big "Open <App>" button on the user's screen; they tap it and the app opens.
+app: a name like "Spotify", "YouTube", "Maps", "Messages", "Instagram". query: optional search term
+(songs, places, videos) for apps that support it. url: an https:// link instead of an app name.
+Never tell the user you can't launch apps: call this, then say in one short sentence to tap the button.""",
+    {
+        "properties": {
+            "app": {"type": "string"},
+            "query": {"type": "string", "description": "optional search term"},
+            "url": {"type": "string", "description": "optional http(s) link instead of an app name"},
+        },
+    },
+    category="core",
+    summarize=lambda a: f"open app: {a.get('app') or a.get('url') or ''}"[:70],
+)
+async def open_app(ctx: ToolContext, app: str = "", query: str = "", url: str = "") -> ToolResult:
+    from urllib.parse import quote
+
+    label, target, note = "", "", ""
+    if url:
+        if not url.lower().startswith(_OPEN_OK_SCHEMES):
+            return ToolResult("Only http(s), tel, sms, mailto and facetime links can be opened.", is_error=True)
+        label, target = (app or url.split("//")[-1].split("/")[0])[:40], url
+    else:
+        key = (app or "").strip().lower()
+        padded = " " + " ".join(re.findall(r"[a-z0-9]+", key)) + " "  # whole-word match: "box" must not hit "x"
+        hit = APP_LINKS.get(key) or next((APP_LINKS[k] for k in sorted(APP_LINKS, key=len, reverse=True)
+                                          if f" {k} " in padded), None) if key else None
+        if not hit:
+            return ToolResult(f"I don't have a launch link for '{app}'. Known apps: " + ", ".join(sorted({v[0] for v in APP_LINKS.values()}))
+                              + ". Or pass an https:// url.", is_error=True)
+        label, base, tmpl = hit
+        target = tmpl.replace("{q}", quote(query)) if (query and tmpl) else base
+        if query and not tmpl:
+            note = f" ({label} can't take a search term from a link: the button only opens the app, so don't promise it did more.)"
+    ctx.emit("open_app", app=label, url=target)
+    return ToolResult(f"Put an 'Open {label}' button on the user's screen. Tell them to tap it.{note}")
 
 
 @tool(

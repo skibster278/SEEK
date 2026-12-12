@@ -134,6 +134,7 @@ function handle(ev) {
     case 'tool.end': toolEnd(ev, mine); break;
     case 'plan': if (mine) renderPlan(ev.steps); break;
     case 'approval.request': showApproval(ev.request); break;
+    case 'open_app': addLaunch(ev); break;
     case 'approval.resolved': $(`#ap-${ev.id}`)?.remove(); break;
     case 'screen': showScreen(ev); break;
     case 'visual': addVisual(ev, mine); break;
@@ -149,6 +150,15 @@ function handle(ev) {
     case 'evals.changed': loadEvals(); break;
     case 'tools.changed': S.tools = ev.tools; renderTools(); break;
   }
+}
+
+// "Open <App>" buttons. The tap is a real user gesture, which is what lets iOS open another app.
+function addLaunch(ev) {
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(ev.url || '') || /^(javascript|data|vbscript|file|blob):/i.test(ev.url)) return;
+  const a = h(`<a href="${esc(ev.url)}" rel="noopener">▸ Open ${esc(ev.app || 'app')}</a>`);
+  a.onclick = () => setTimeout(() => a.remove(), 800);
+  $('#launch-bar').append(a);
+  setTimeout(() => a.remove(), 90000);
 }
 
 // Speak the reply as it is written: sentences go to the voice the moment they complete, so the first
@@ -311,8 +321,16 @@ async function send() {
   voice.stopSpeaking(); voice._sqInterrupted = false; // a new message starts a fresh spoken reply
   input.value = ''; autosize();
   try {
+    const payload = { text, attachments: S.pendingAttachments.map((a) => a.path) };
     if (!S.current) await newTask();
-    await post(`/api/tasks/${S.current}/message`, { text, attachments: S.pendingAttachments.map((a) => a.path) });
+    try { await post(`/api/tasks/${S.current}/message`, payload); }
+    catch (e) {
+      // The server forgets tasks when it restarts/redeploys, but this page still holds the old id:
+      // start a fresh task and send again instead of failing.
+      if (!/not found/i.test(e.message)) throw e;
+      await newTask();
+      await post(`/api/tasks/${S.current}/message`, payload);
+    }
     S.pendingAttachments = []; renderAttachments();
   } catch (e) { toast(`Send failed: ${e.message}`, 'error'); input.value = text; }
 }

@@ -288,6 +288,14 @@ body.minimal #mic { width: 76px; height: 76px; background: rgba(54,224,255,.12);
 body.minimal #mic svg { width: 32px; height: 32px; }
 body.minimal #topbar { justify-content: space-between; } /* logo left, menu+stop right, with .engine/.state-pill gone */
 
+/* "Open <App>" buttons: SEEK runs in the cloud, so it asks you to tap to launch an app on your phone */
+#launch-bar { position: fixed; z-index: 7; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 9vh + 94px);
+  display: flex; flex-direction: column; gap: 8px; align-items: center; width: max-content; max-width: 92vw; }
+#launch-bar a { display: inline-flex; align-items: center; gap: 8px; padding: 13px 22px; border-radius: 28px; text-decoration: none;
+  background: rgba(4,20,30,.88); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--accent); color: #eafcff; font: 600 15px var(--mono); letter-spacing: .06em;
+  box-shadow: 0 0 26px rgba(54,224,255,.45), inset 0 0 14px rgba(54,224,255,.1); animation: mso-in .3s ease-out; }
+#launch-bar a:active { background: rgba(54,224,255,.3); }
 /* floating HUD panel for SEEK's browser/screen, shown in voice mode only while it is being used:
    a live frame plus a search bar, styled like the orb (cyan glow, corner brackets, scan line, and a
    thin tether line reaching toward the core). Stays until closed or idle for a while. */
