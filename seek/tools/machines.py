@@ -73,10 +73,18 @@ async def browser_read(ctx: ToolContext, machine: str = "browser") -> ToolResult
     async def f(s: BrowserSession):
         out.update(await s.read())
     await _act(ctx, machine, "gui", "browser", f, shot=False)
-    els = "\n".join(f"[{e['i']}] <{e['tag']}{' ' + e['type'] if e['type'] else ''}> {e['label']}  @({e['x']},{e['y']})"
-                    for e in out.get("elements", []))
+    # Bounded on purpose: this lands in the model's context on every following step, and on a free
+    # tier's per-minute token budget a 15k-char page dump is what causes rate limits.
+    elements = out.get("elements", [])
+    els = "\n".join(f"[{e['i']}] <{e['tag']}{' ' + e['type'] if e['type'] else ''}> {e['label'][:60]}  @({e['x']},{e['y']})"
+                    for e in elements[:40])
+    if len(elements) > 40:
+        els += f"\n…{len(elements) - 40} more elements (scroll, then browser_read again)"
+    page_text = out.get("text", "") or ""
+    if len(page_text) > 3500:
+        page_text = page_text[:3500] + f"\n…[{len(page_text) - 3500} more chars on this page; use fetch_url for the full text]"
     text = (f"Title: {out.get('title')}\nURL: {out.get('url')}\nScroll: {out.get('scrollY')}/{out.get('height')}\n\n"
-            f"TEXT:\n{out.get('text', '')}\n\nINTERACTIVE ELEMENTS:\n{els}")
+            f"TEXT:\n{page_text}\n\nINTERACTIVE ELEMENTS:\n{els}")
     return ToolResult(vault.scrub(text))
 
 

@@ -77,7 +77,7 @@ async def _brave(query: str, n: int) -> list[dict]:
     category="web",
     summarize=lambda a: f"search: {a.get('query', '')}",
 )
-async def search_web(ctx: ToolContext, query: str, count: int = 8) -> ToolResult:
+async def search_web(ctx: ToolContext, query: str, count: int = 5) -> ToolResult:
     provider = settings.get("search.provider", "duckduckgo")
     try:
         results = await (_brave(query, count) if provider == "brave" else _ddg(query, count))
@@ -96,14 +96,14 @@ async def search_web(ctx: ToolContext, query: str, count: int = 8) -> ToolResult
         "properties": {
             "url": {"type": "string"},
             "offset": {"type": "integer", "description": "Character offset to start from (default 0)."},
-            "max_chars": {"type": "integer", "description": "Default 12000."},
+            "max_chars": {"type": "integer", "description": "Default 6000."},
         },
         "required": ["url"],
     },
     category="web",
     summarize=lambda a: f"fetch: {a.get('url', '')}",
 )
-async def fetch_url(ctx: ToolContext, url: str, offset: int = 0, max_chars: int = 12000) -> ToolResult:
+async def fetch_url(ctx: ToolContext, url: str, offset: int = 0, max_chars: int = 6000) -> ToolResult:
     if not re.match(r"^https?://", url):
         return ToolResult("Only http(s) URLs are supported.", is_error=True)
     try:

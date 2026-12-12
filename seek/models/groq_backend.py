@@ -58,7 +58,7 @@ def _msg_chars(m: dict) -> int:
     return n
 
 
-def compact_openai(msgs: list[dict], max_chars: int = 14000, tool_cap: int = 1500) -> list[dict]:
+def compact_openai(msgs: list[dict], max_chars: int = 14000, tool_cap: int = 1200) -> list[dict]:
     """Shrink a chat history so each request stays small: clip old tool outputs, then drop the
     oldest turns (whole user turns first, then whole assistant+tool groups) while keeping the
     system prompt, the latest user message, and every tool call paired with its result."""
@@ -68,7 +68,7 @@ def compact_openai(msgs: list[dict], max_chars: int = 14000, tool_cap: int = 150
     last_assistant = max((i for i, m in enumerate(body) if m["role"] == "assistant"), default=-1)
     for i, m in enumerate(body):
         if m["role"] == "tool":
-            cap = 4000 if i > last_assistant else tool_cap  # the freshest observation gets more room
+            cap = 6000 if i > last_assistant else tool_cap  # the freshest observation gets more room
             c = m.get("content") or ""
             if len(c) > cap:
                 m["content"] = c[:cap] + f"\n…[{len(c) - cap} chars trimmed]"
