@@ -610,8 +610,8 @@ function renderSettings() {
     ${S.backends.map((b) => `<div class="row"><label class="toggle"><input type="radio" name="backend" value="${b.name}" ${s.backend === b.name ? 'checked' : ''}> ${esc(b.label)}</label><span class="${b.available ? '' : 'dim'}">${b.available ? '● ready' : '○ ' + esc(b.status)}</span></div>`).join('')}
     <div class="row"><label>model</label><input data-s="groq.model" list="groq-models" value="${esc(s.groq?.model || 'openai/gpt-oss-20b')}" placeholder="model id" autocapitalize="off" autocorrect="off" spellcheck="false">
       <datalist id="groq-models">${['openai/gpt-oss-20b', 'llama-3.1-8b-instant', 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b',
-        'accounts/fireworks/models/kimi-k2-instruct-0905', 'accounts/fireworks/models/deepseek-v3p1', 'accounts/fireworks/models/gpt-oss-120b',
-        'accounts/fireworks/models/qwen3-235b-a22b-instruct-2507', 'accounts/fireworks/models/llama-v3p3-70b-instruct'].map((m) => `<option value="${m}">`).join('')}</datalist></div>
+        'accounts/fireworks/models/kimi-k3', 'accounts/fireworks/models/deepseek-v4p1-flash', 'accounts/fireworks/models/glm-5p3',
+        'accounts/fireworks/models/minimax-m3', 'accounts/fireworks/models/glm-5p3-flash', 'accounts/fireworks/models/qwen3p8-max'].map((m) => `<option value="${m}">`).join('')}</datalist></div>
     <div class="row"><label>API base URL</label><input data-s="groq.base_url" value="${esc(s.groq?.base_url || 'https://api.groq.com/openai/v1')}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
     <div class="dim small-note" style="padding:0 0 6px">Works with any OpenAI-compatible provider (Groq, Fireworks, OpenRouter, DeepSeek…). Keys go in the server's environment, never here: GROQ_API_KEY, FIREWORKS_API_KEY or OPENAI_COMPAT_API_KEY. With FIREWORKS_API_KEY set and the URL left on Groq, SEEK uses Fireworks automatically.</div>
     <div class="row"><label>Claude model</label><input data-s="anthropic.model" value="${esc(s.anthropic.model)}"></div>

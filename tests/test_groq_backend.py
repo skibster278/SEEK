@@ -56,6 +56,13 @@ def tool_call_reply(call_id, name, args_json):
 app = FastAPI()
 
 
+@app.get("/openai/v1/models")
+async def list_models():
+    return {"data": [{"id": "accounts/x/models/spare-model", "supports_chat": True, "supports_tools": True},
+                     {"id": "accounts/x/models/some-embedding", "supports_chat": True, "supports_tools": False},
+                     {"id": "accounts/x/routers/fast-spot", "supports_chat": True, "supports_tools": True}]}
+
+
 @app.post("/openai/v1/chat/completions")
 async def chat_completions(request: Request):
     auth = request.headers.get("authorization", "")
@@ -67,8 +74,11 @@ async def chat_completions(request: Request):
     if body.get("model") == "limited-model":
         return StreamingResponse(iter(['data: {"error":{"message":"tpm limit"}}\n\n']), media_type="text/event-stream",
                                   status_code=429, headers={"retry-after": "7"})
-    if body.get("model") == "gone-model":
+    if body.get("model", "").endswith("gone-model") or body.get("model") == "gone-model":
         return StreamingResponse(iter(['{"error":{"message":"The model `gone-model` does not exist","code":"model_not_found"}}']),
+                                  media_type="application/json", status_code=404)
+    if body.get("model", "").startswith("accounts/") and not body["model"].endswith("spare-model"):
+        return StreamingResponse(iter(['{"error":{"message":"not found","code":"NOT_FOUND"}}']),
                                   media_type="application/json", status_code=404)
     last_text = body["messages"][-1].get("content", "")
     if "TRIGGER_429" in last_text:
@@ -221,7 +231,7 @@ async def test_missing_api_key_raises_backend_error(monkeypatch):
 
 async def test_rate_limited_model_falls_back_to_next(fake_api, monkeypatch):
     from seek.models import groq_backend
-    CALLS.clear(); groq_backend._cooldown.clear()
+    CALLS.clear(); groq_backend._cooldown.clear(); groq_backend._working.clear()
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     b = GroqBackend(model="limited-model", base_url=fake_api)
     b.fallback_models = ["spare-model"]
@@ -232,19 +242,19 @@ async def test_rate_limited_model_falls_back_to_next(fake_api, monkeypatch):
     CALLS.clear()
     await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}], [], _Sink(), asyncio.Event())
     assert [c["body"]["model"] for c in CALLS] == ["spare-model"]
-    groq_backend._cooldown.clear()
+    groq_backend._cooldown.clear(); groq_backend._working.clear()
 
 
 async def test_all_models_limited_raises_retryable_with_retry_after(fake_api, monkeypatch):
     from seek.models import groq_backend
-    groq_backend._cooldown.clear()
+    groq_backend._cooldown.clear(); groq_backend._working.clear()
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     b = GroqBackend(model="limited-model", base_url=fake_api)
     b.fallback_models = []
     with pytest.raises(BackendError) as e:
         await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], [], _Sink(), asyncio.Event())
     assert e.value.retryable and e.value.retry_after == 7.0
-    groq_backend._cooldown.clear()
+    groq_backend._cooldown.clear(); groq_backend._working.clear()
 
 
 def test_lean_tools_drop_heavy_ones_but_keep_unknown():
@@ -272,7 +282,7 @@ def test_compact_openai_trims_and_keeps_tool_pairs():
 
 async def test_unavailable_model_is_skipped_and_remembered(fake_api, monkeypatch):
     from seek.models import groq_backend
-    CALLS.clear(); groq_backend._cooldown.clear()
+    CALLS.clear(); groq_backend._cooldown.clear(); groq_backend._working.clear()
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     b = GroqBackend(model="gone-model", base_url=fake_api)
     b.fallback_models = ["spare-model"]
@@ -283,12 +293,16 @@ async def test_unavailable_model_is_skipped_and_remembered(fake_api, monkeypatch
     await b.turn("sys", msg, [], _Sink(), asyncio.Event())
     assert [c["body"]["model"] for c in CALLS] == ["spare-model"]  # not retried
     # if every candidate is unavailable the error is clear and not retryable
-    groq_backend._cooldown.clear()
+    groq_backend._cooldown.clear(); groq_backend._working.clear()
     b.fallback_models = []
+
+    async def no_models(self, key):
+        return []
+    monkeypatch.setattr(GroqBackend, "_discover", no_models)
     with pytest.raises(BackendError) as e:
         await b.turn("sys", msg, [], _Sink(), asyncio.Event())
     assert e.value.retryable is False and "gone-model" in str(e.value)
-    groq_backend._cooldown.clear()
+    groq_backend._cooldown.clear(); groq_backend._working.clear()
 
 
 def test_fireworks_key_switches_default_groq_to_fireworks(monkeypatch):
@@ -305,3 +319,19 @@ def test_without_fireworks_key_groq_is_unchanged(monkeypatch):
     monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
     b = GroqBackend()
     assert "groq.com" in b.base_url and b.hosted_free_tier is True
+
+
+async def test_discovers_usable_model_when_configured_ones_are_unavailable(fake_api, monkeypatch):
+    from seek.models import groq_backend
+    CALLS.clear(); groq_backend._cooldown.clear(); groq_backend._working.clear()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    b = GroqBackend(model="accounts/x/models/old-name", base_url=fake_api)
+    b.fallback_models = ["accounts/x/models/also-gone"]
+    r = await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}], [], _Sink(), asyncio.Event())
+    assert r.model == "accounts/x/models/spare-model"
+    assert [c["body"]["model"] for c in CALLS] == ["accounts/x/models/old-name", "accounts/x/models/also-gone",
+                                                    "accounts/x/models/spare-model"]
+    CALLS.clear()  # remembered: next turn goes straight to the working model after the (cooling) primary
+    await b.turn("sys", [{"role": "user", "content": [{"type": "text", "text": "Say OK."}]}], [], _Sink(), asyncio.Event())
+    assert [c["body"]["model"] for c in CALLS] == ["accounts/x/models/spare-model"]
+    groq_backend._cooldown.clear(); groq_backend._working.clear()

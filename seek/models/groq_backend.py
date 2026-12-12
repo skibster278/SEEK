@@ -25,15 +25,16 @@ DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 # Fireworks AI (paid, OpenAI-compatible, much higher limits). Opt-in: set FIREWORKS_API_KEY in the
 # environment (never in settings.json) and, while groq.base_url is still the default, SEEK talks to
-# Fireworks instead. Model ids are tried in order and any the account can't serve (404) are skipped,
-# so a retired/renamed id degrades to the next one instead of failing.
+# Fireworks instead. Catalogs churn fast, so model ids are tried in order, any the account can't
+# serve (404) are skipped, and if none work SEEK asks the provider's /models list what the key can use.
 FIREWORKS_BASE_URL = "https://api.fireworks.ai/inference/v1"
-FIREWORKS_MODELS = [
-    "accounts/fireworks/models/kimi-k2-instruct-0905",
-    "accounts/fireworks/models/deepseek-v3p1",
-    "accounts/fireworks/models/gpt-oss-120b",
-    "accounts/fireworks/models/qwen3-235b-a22b-instruct-2507",
-    "accounts/fireworks/models/llama-v3p3-70b-instruct",
+FIREWORKS_MODELS = [  # verified to answer with tool calls on a live account; best first
+    "accounts/fireworks/models/kimi-k3",
+    "accounts/fireworks/models/deepseek-v4p1-flash",
+    "accounts/fireworks/models/glm-5p3",
+    "accounts/fireworks/models/minimax-m3",
+    "accounts/fireworks/models/glm-5p3-flash",
+    "accounts/fireworks/models/qwen3p8-max",
 ]
 
 # Groq's free tier rate-limits per model (requests AND tokens per minute, ~6-12k TPM), so when one
@@ -52,6 +53,7 @@ LEAN_DROP = {
     "edit_file", "list_files",
 }
 
+_working: dict[str, str] = {}  # base_url -> a discovered model that last worked
 _cooldown: dict[tuple[str, str], float] = {}  # (base_url, model) -> monotonic time it is usable again
 
 
@@ -178,7 +180,8 @@ class GroqBackend(Backend):
         return False, "No GROQ_API_KEY set. Get a free key at console.groq.com, no card needed."
 
     def _chain(self) -> list[str]:
-        models = [self.model] + [m for m in self.fallback_models if m != self.model]
+        models = [self.model] + [m for m in [_working.get(self.base_url), *self.fallback_models] if m and m != self.model]
+        models = list(dict.fromkeys(models))
         if len(models) == 1:
             return models
         now = time.monotonic()
@@ -194,20 +197,51 @@ class GroqBackend(Backend):
         if not key:
             raise BackendError("No GROQ_API_KEY set. Get a free key at console.groq.com.")
         waits, detail, gone = [], "", []
-        for model in self._chain():
+
+        async def attempt(model):
+            nonlocal detail
             try:
-                return await self._turn_once(model, key, system, messages, tools, sink, cancel)
+                r = await self._turn_once(model, key, system, messages, tools, sink, cancel)
+                if "groq.com" not in self.base_url and model != self.model:
+                    _working[self.base_url] = model  # remember what actually works for this key
+                return r
             except _RateLimited as rl:  # this model can't serve us right now: try the next one
                 _cooldown[(self.base_url, model)] = time.monotonic() + rl.wait
-                if rl.unavailable:
-                    gone.append(model)
-                else:
-                    waits.append(rl.wait)
+                (gone if rl.unavailable else waits).append(model if rl.unavailable else rl.wait)
                 detail = rl.detail
+                return None
+
+        tried = set()
+        for model in self._chain():
+            tried.add(model)
+            if (r := await attempt(model)) is not None:
+                return r
+        if not waits and gone and "groq.com" not in self.base_url:
+            # Every configured model was refused as unavailable: ask the provider what this key can
+            # actually use (catalogs rename/retire models often) and try those.
+            for model in [m for m in await self._discover(key) if m not in tried][:6]:
+                if (r := await attempt(model)) is not None:
+                    return r
         if not waits:  # nothing was merely rate-limited: every candidate is unavailable to this key
-            raise BackendError(f"None of the Groq models are available to this API key ({', '.join(gone)}). "
-                               f"Pick another in Settings → Groq model. {detail}")
-        raise BackendError(f"Groq free-tier rate limit hit. {detail}", retryable=True, retry_after=min(waits))
+            raise BackendError(f"None of the models are available to this API key ({', '.join(gone)}). "
+                               f"Pick another in Settings → model. {detail}")
+        raise BackendError(f"Free-tier rate limit hit. {detail}", retryable=True, retry_after=min(waits))
+
+    async def _discover(self, key: str) -> list[str]:
+        """Chat+tool-capable model ids the provider says this key can use, best-looking first."""
+        try:
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get(f"{self.base_url}/models", headers={"Authorization": f"Bearer {key}"})
+                r.raise_for_status()
+            items = r.json().get("data", [])
+        except Exception:  # noqa: BLE001 - discovery is best-effort
+            return []
+        skip = ("embed", "rerank", "whisper", "flux", "image", "tts", "/routers/", "spot", "auto", "rune")
+        ids = [m["id"] for m in items if isinstance(m, dict) and m.get("id")
+               and m.get("supports_chat", True) and m.get("supports_tools", True)
+               and not any(s in m["id"].lower() for s in skip)]
+        pref = ("kimi", "deepseek", "glm", "minimax", "qwen", "gpt-oss", "llama")
+        return sorted(ids, key=lambda i: next((n for n, p in enumerate(pref) if p in i.lower()), len(pref)))
 
     async def _turn_once(self, model, key, system, messages, tools, sink, cancel) -> TurnResult:
         lean = settings.get("groq.lean_tools", None)
