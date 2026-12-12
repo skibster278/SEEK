@@ -53,10 +53,11 @@ DEFAULTS: dict[str, Any] = {
     "code": {"timeout_s": 120, "python": "python3"},
     "voice": {
         "tts": True, "rate": 1.02, "pitch": 0.9, "voice_name": "",
-        # "browser" uses the device's built-in speech engine (robotic but instant, offline).
-        # "neural" uses the free Microsoft Edge read-aloud voices via edge-tts (realistic,
-        # needs network, no key). neural_voice is one of seek.tts.VOICES.
-        "engine": "browser", "neural_voice": "en-GB-RyanNeural",
+        # "neural" uses the free Microsoft Edge read-aloud voices via edge-tts: realistic, needs
+        # network, no key. Default, because it's also the more reliable one on phones — it's a
+        # plain <audio> file, not the notoriously flaky mobile-Safari/Android speechSynthesis
+        # engine ("browser"), which is still available as a fallback and an offline option.
+        "engine": "neural", "neural_voice": "en-GB-RyanNeural",
     },
     "ui": {"quality": "auto", "minimal": True},  # auto | high | low; minimal hides chat/panels, orb + mic only
     "search": {"provider": "duckduckgo"},  # duckduckgo | brave (needs BRAVE_API_KEY)

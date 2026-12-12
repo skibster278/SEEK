@@ -25,7 +25,18 @@ function unlockAudio() {
   audioUnlocked = true;
   try {
     if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
-    const a = new Audio(); a.volume = 0; a.play()?.catch(() => {});
+    // An <audio> element with no src never actually unlocks anything (play() just rejects
+    // immediately). Playing one real, silent sample through a fresh AudioContext is the standard,
+    // working version of this trick (what libraries like Howler.js use for iOS Safari).
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      const ctx = new Ctx();
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+      ctx.resume?.();
+    }
   } catch { /* best-effort unlock */ }
 }
 addEventListener('pointerdown', unlockAudio, { once: true });
@@ -162,7 +173,7 @@ function handle(ev) {
 function runFinished(tid, status) {
   if (tid !== S.current || status !== 'idle') return;
   const text = S.lastAssistant[tid];
-  const convo = S.minimal || $('#convo').checked; // minimal mode is voice-first: always keep listening
+  const convo = $('#convo').checked; // off by default: avoids SEEK's own voice re-triggering the mic in a loop
   if (text && S.settings.voice?.tts !== false) {
     voice.speak(text, () => { if (convo) setTimeout(() => voice.listen(), 250); });
   } else if (convo) voice.listen();
@@ -621,7 +632,8 @@ function renderSettings() {
         on: '● enabled', off: 'off', checking: 'checking…' }[S.pushStatus] || S.pushStatus}</span>
       ${pushSupported() ? `<button class="btn small" id="push-toggle">${S.pushStatus === 'on' ? 'Disable' : 'Enable'}</button>` : ''}
     </div>
-    <div class="dim small-note" style="padding:0">Approval requests can then reach you as a phone notification, like any other installed app.</div></div>`;
+    <div class="dim small-note" style="padding:0">Approval requests can then reach you as a phone notification, like any other installed app.</div></div>
+  <div class="dim small-note" style="padding:4px 2px">SEEK v${esc(S.version || '?')} — check this after a deploy to confirm the live site updated.</div>`;
 }
 $('#settings').addEventListener('click', async (e) => {
   if (e.target.id !== 'push-toggle') return;
@@ -667,7 +679,7 @@ async function boot() {
   let st;
   try { st = await api('/api/state'); } catch { return; }
   S.settings = st.settings; S.backends = st.backends; S.machines = st.machines; S.tools = st.tools; S.vault = st.vault; S.pluginErrors = st.plugin_errors;
-  S.ttsVoices = st.tts_voices || [];
+  S.ttsVoices = st.tts_voices || []; S.version = st.version;
   st.tasks.forEach((t) => S.tasks.set(t.id, t));
   st.tasks.filter((t) => ['running', 'waiting'].includes(t.status)).forEach((t) => (S.taskState[t.id] = t.status === 'waiting' ? 'waiting' : 'thinking'));
   applySettings(); setMinimal(!!S.settings.ui?.minimal); renderTasks(); renderScreenSelect(); renderMachines(); renderTools(); updateCoreState();

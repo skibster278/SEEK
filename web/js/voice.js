@@ -24,8 +24,8 @@ export class Voice {
         if (interim) this.onInterim?.(interim);
         if (final) this.onFinal?.(final.trim());
       };
-      this.rec.onend = () => { this.listening = false; this._stopMeter(); this.onState?.('idle'); };
-      this.rec.onerror = (e) => { this.listening = false; this._stopMeter(); this.onState?.('error', e.error); };
+      this.rec.onend = () => { clearTimeout(this._listenTimeout); this.listening = false; this._stopMeter(); this.onState?.('idle'); };
+      this.rec.onerror = (e) => { clearTimeout(this._listenTimeout); this.listening = false; this._stopMeter(); this.onState?.('error', e.error); };
     }
     if (this.ttsSupported) speechSynthesis.onvoiceschanged = () => (this.voices = speechSynthesis.getVoices());
     this.voices = this.ttsSupported ? speechSynthesis.getVoices() : [];
@@ -35,16 +35,35 @@ export class Voice {
     if (!this.sttSupported) { this.onState?.('error', 'Speech recognition is not supported in this browser (use Chrome or Edge).'); return; }
     this.stopSpeaking(); // barge-in: talking over SEEK interrupts it
     if (this.listening) { this.rec.stop(); return; }
-    try { this.rec.start(); this.listening = true; this.onState?.('listening'); this._startMeter(); }
-    catch (e) { this.onState?.('error', String(e)); }
+    try {
+      this.rec.start(); this.listening = true; this.onState?.('listening'); this._startMeter();
+      // Safety net: some mobile browsers (notably iOS Safari) don't reliably fire `onend` on
+      // silence even with continuous=false, leaving the mic stuck "listening" forever with no
+      // way out except this. Force a stop if nothing has ended it after a while.
+      clearTimeout(this._listenTimeout);
+      this._listenTimeout = setTimeout(() => { if (this.listening) this.rec.stop(); }, 12000);
+    } catch (e) { this.onState?.('error', String(e)); }
   }
   stopListening() { if (this.listening) this.rec.stop(); }
 
+  // A persistent (never stopped) microphone stream, requested once on first use and kept open
+  // for the rest of the page's life. This is not for the level meter — it's the one documented
+  // way to get iOS Safari to play subsequent audio (speechSynthesis AND <audio>) through a phone's
+  // hardware silent/ringer switch: WebKit only ignores that switch while an input (recording)
+  // session is active, so SEEK's voice would otherwise go silent whenever the phone is muted.
+  async _ensureMicStream() {
+    if (this._micStream?.active) return this._micStream;
+    try { this._micStream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { this._micStream = null; }
+    return this._micStream;
+  }
+
   async _startMeter() {
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await this._ensureMicStream();
+      if (!stream) return;
       this.ctx = new AudioContext();
-      const src = this.ctx.createMediaStreamSource(this.stream);
+      const src = this.ctx.createMediaStreamSource(stream);
       this.analyser = this.ctx.createAnalyser(); this.analyser.fftSize = 512; src.connect(this.analyser);
       const buf = new Uint8Array(this.analyser.fftSize);
       const tick = () => {
@@ -59,7 +78,7 @@ export class Voice {
   }
   _stopMeter() {
     cancelAnimationFrame(this.meterRaf); this.analyser = null;
-    this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.ctx?.close(); this.ctx = null;
+    this.ctx?.close(); this.ctx = null; // _micStream itself stays open — see _ensureMicStream
   }
 
   pickVoice() {
