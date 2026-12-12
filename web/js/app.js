@@ -589,7 +589,9 @@ function renderSettings() {
     <div class="row"><label>search provider</label><select data-s="search.provider"><option ${s.search.provider === 'duckduckgo' ? 'selected' : ''}>duckduckgo</option><option ${s.search.provider === 'brave' ? 'selected' : ''}>brave</option></select></div></div>
   <div class="card"><h4>VOICE & DISPLAY</h4>
     <div class="row"><label class="toggle"><input type="checkbox" data-s="voice.tts" ${s.voice.tts !== false ? 'checked' : ''}> speak replies out loud</label>
-      <button class="btn small" id="voice-test" style="margin-left:auto">🔊 Test voice</button></div>
+      <button class="btn small" id="voice-beep" style="margin-left:auto">🔔 Beep</button>
+      <button class="btn small" id="voice-test" style="margin-left:6px">🔊 Test voice</button></div>
+    <div id="voice-test-result" class="dim small-note" style="padding:2px 0;white-space:normal">${esc(S.lastVoiceResult || 'Tap 🔔 Beep first — if you hear it, output works. Then 🔊 Test voice. On iPhone: side switch off silent, and press volume-up while it plays (media volume is separate from the ringer).')}</div>
     <div class="row"><label>voice engine</label><select data-s="voice.engine">
       <option value="browser" ${s.voice.engine !== 'neural' ? 'selected' : ''}>device (instant, offline, robotic)</option>
       <option value="neural" ${s.voice.engine === 'neural' ? 'selected' : ''}>realistic (free, needs network)</option>
@@ -616,11 +618,24 @@ function renderSettings() {
   <div class="dim small-note" style="padding:4px 2px">SEEK v${esc(S.version || '?')} — check this after a deploy to confirm the live site updated.</div>`;
 }
 $('#settings').addEventListener('click', async (e) => {
+  if (e.target.id === 'voice-beep') {
+    await voice.unlock(); // this click is a user gesture — unlock audio output
+    const ok = await voice._beep();
+    const msg = ok ? 'Beep played ✓ — heard it? Then output works; now tap Test voice.'
+      : 'Beep was blocked ✗ — tap the orb once, then try again.';
+    S.lastVoiceResult = msg;
+    const el = $('#voice-test-result'); if (el) el.textContent = msg;
+    toast(msg, ok ? 'info' : 'warn', 7000);
+    return;
+  }
   if (e.target.id === 'voice-test') {
-    voice.unlock(); // this click is a user gesture — make sure audio is unlocked before we try
+    await voice.unlock(); // this click is a user gesture — unlock audio output first
+    const res = $('#voice-test-result'); if (res) res.textContent = 'Testing… (beep, then fetch, then voice)';
     toast('Testing voice…', 'info', 2000);
     const r = await voice.test();
-    toast(r.detail, r.ok ? 'info' : 'warn', 9000);
+    S.lastVoiceResult = r.detail;
+    if (res) res.textContent = r.detail;
+    toast(r.ok ? 'Test done — read the line under the button.' : 'Test hit a problem — read the line under the button.', r.ok ? 'info' : 'warn', 6000);
     return;
   }
   if (e.target.id !== 'push-toggle') return;

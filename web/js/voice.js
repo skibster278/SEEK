@@ -1,9 +1,9 @@
 // Voice I/O. STT: Web Speech API (Chrome, Edge, Safari).
 // TTS: two engines. "neural" fetches an MP3 from SEEK's /api/tts (free Edge/Google voices, a
-// British male by default) and plays it through the Web Audio API; "browser" uses the device's
-// own speechSynthesis. Neural playback goes through a single AudioContext that is unlocked on the
-// first user tap and kept alongside a held microphone stream — on iOS that combination is what
-// lets audio play through the hardware silent switch, which otherwise mutes web audio outright.
+// British male by default); "browser" uses the device's own speechSynthesis. Neural playback is
+// primarily through a single persistent <audio> element, which is the most reliable way to play
+// fetched audio on iOS Safari (Web Audio is a fallback). The element is "unlocked" on the first
+// user tap by playing a silent clip; after that, play() works even from a later websocket event.
 export class Voice {
   constructor({ onFinal, onInterim, onState, onLevel, getToken }) {
     this.onFinal = onFinal; this.onInterim = onInterim; this.onState = onState; this.onLevel = onLevel;
@@ -13,7 +13,15 @@ export class Voice {
     this.ttsSupported = 'speechSynthesis' in window;
     this.listening = false; this.speaking = false;
     this.lastError = '';
+    this.unlocked = false;
     this.settings = { rate: 1.02, pitch: 0.9, voice_name: '', engine: 'neural', neural_voice: 'en-GB-RyanNeural' };
+    // One reusable <audio> element for all neural playback. Created eagerly so it exists before the
+    // first gesture; `playsinline` keeps iOS from trying to go fullscreen.
+    if (typeof Audio !== 'undefined') {
+      this.audioEl = new Audio();
+      this.audioEl.setAttribute('playsinline', '');
+      this.audioEl.preload = 'auto';
+    }
     if (SR) {
       this.rec = new SR();
       this.rec.lang = navigator.language || 'en-US';
@@ -55,33 +63,56 @@ export class Voice {
     return ctx;
   }
 
-  // A short network-free tone, played straight through the context. Used by the Test button so
-  // there's an audio check that doesn't depend on the TTS server at all: hear the beep and output
-  // works; hear nothing and it's the device volume or the hardware silent switch.
-  _beep() {
-    const ctx = this.audioCtx;
-    if (!ctx) return;
-    try {
-      const osc = ctx.createOscillator(); const g = ctx.createGain();
-      osc.type = 'sine'; osc.frequency.value = 660; g.gain.value = 0.2;
-      osc.connect(g); g.connect(ctx.destination);
-      const t = ctx.currentTime;
-      osc.start(t); osc.stop(t + 0.2);
-    } catch { /* best-effort */ }
+  // Build a short tone as a self-contained WAV data URI — no network, no AudioContext. Played
+  // through an <audio> element it's the purest possible output check on iOS: hear it and the
+  // device CAN play web audio (so the issue is the TTS, not output); hear nothing and it's the
+  // device media volume or the hardware silent switch, nothing SEEK can fix from a web page.
+  static wavDataUri({ freq = 660, ms = 350, rate = 8000, vol = 0.3 } = {}) {
+    const n = Math.round((rate * ms) / 1000);
+    const buf = new ArrayBuffer(44 + n * 2);
+    const dv = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    str(36, 'data'); dv.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      // Fade in/out to avoid a click, which on tiny clips can read as "no sound".
+      const env = Math.min(1, i / (rate * 0.02), (n - i) / (rate * 0.02));
+      dv.setInt16(44 + i * 2, Math.sin((2 * Math.PI * freq * i) / rate) * vol * env * 32767, true);
+    }
+    let bin = ''; const u8 = new Uint8Array(buf);
+    for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+    return 'data:audio/wav;base64,' + btoa(bin);
   }
 
-  // Call from the first real user gesture: unlocks audio output AND opens the mic stream, both of
-  // which iOS only permits from a gesture, and both of which are needed for sound over the silent
-  // switch later (when SEEK speaks on its own from a websocket event, with no gesture of its own).
-  unlock() {
-    const ctx = this._ctx();
+  // Play the network-free beep through a fresh <audio> element. Returns a promise that resolves
+  // true if play() was accepted by the browser, false if it was rejected (e.g. no gesture yet).
+  async _beep() {
     try {
-      if (ctx) {
-        const src = ctx.createBufferSource();
-        src.buffer = ctx.createBuffer(1, 1, 22050);
-        src.connect(ctx.destination);
-        src.start(0);
+      const a = new Audio(Voice.wavDataUri({ freq: 660, ms: 350 }));
+      a.setAttribute('playsinline', '');
+      await a.play();
+      return true;
+    } catch { return false; }
+  }
+
+  // Call from the first real user gesture: unlocks the <audio> element (by playing a silent clip),
+  // warms up speechSynthesis and the AudioContext, and opens the mic stream — all of which iOS
+  // only permits from a gesture, and which let SEEK speak later from a websocket event (no gesture).
+  async unlock() {
+    try {
+      if (this.audioEl) {
+        this.audioEl.src = Voice.wavDataUri({ freq: 1, ms: 60, vol: 0 }); // effectively silent
+        await this.audioEl.play().catch(() => {});
+        this.audioEl.pause();
+        this.audioEl.currentTime = 0;
+        this.unlocked = true;
       }
+    } catch { /* best-effort */ }
+    try {
+      const ctx = this._ctx();
+      if (ctx) { const src = ctx.createBufferSource(); src.buffer = ctx.createBuffer(1, 1, 22050); src.connect(ctx.destination); src.start(0); }
       if (this.ttsSupported) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
     } catch { /* best-effort */ }
     this._ensureMicStream();
@@ -184,10 +215,36 @@ export class Voice {
     return res.arrayBuffer();
   }
 
-  // Decode an MP3 ArrayBuffer and play it through the shared (unlocked) AudioContext. Resolves
-  // when playback ends. This is the path that plays over the iOS silent switch.
+  // Play an MP3 ArrayBuffer through the persistent <audio> element — the reliable iOS path.
+  // Resolves when playback ends. Rejects if the element refuses to play (no gesture / locked).
+  async _playElement(arrayBuffer) {
+    const el = this.audioEl;
+    if (!el) throw new Error('no <audio> element');
+    const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
+    const url = URL.createObjectURL(blob);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => { clearTimeout(this._playTimeout); cancelAnimationFrame(this._neuralRaf); try { URL.revokeObjectURL(url); } catch { /* ignore */ } };
+      const done = () => { if (settled) return; settled = true; cleanup(); this.speaking = false; this.onState?.('idle'); resolve(); };
+      const fail = (err) => { if (settled) return; settled = true; cleanup(); this.speaking = false; reject(err instanceof Error ? err : new Error(String(err))); };
+      el.onended = () => done();
+      el.onerror = () => fail(new Error('<audio> playback error'));
+      el.src = url;
+      el.play().then(() => {
+        this.speaking = true; this.onState?.('speaking');
+        const level = () => { if (!this.speaking) return; this.onLevel?.(0.4 + Math.random() * 0.5); this._neuralRaf = requestAnimationFrame(level); };
+        level();
+        // Safety net in case `ended` never fires: resolve a bit past the clip's duration.
+        const secs = isFinite(el.duration) && el.duration > 0 ? el.duration : 8;
+        clearTimeout(this._playTimeout);
+        this._playTimeout = setTimeout(() => done(), (secs + 0.6) * 1000);
+      }).catch((err) => fail(err));
+    });
+  }
+
+  // Fallback: decode and play through the Web Audio API (shared, unlocked AudioContext).
   async _playBuffer(arrayBuffer) {
-    const ctx = await this._resume(); // critical on iOS: never schedule into a suspended context
+    const ctx = await this._resume();
     if (!ctx) throw new Error('no AudioContext');
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -206,8 +263,6 @@ export class Voice {
           level();
           src.onended = () => done();
           src.start(0);
-          // Belt-and-braces: if onended never fires (seen on some mobile Safari builds), resolve
-          // once the clip's own duration has elapsed, so a reply can't leave the UI stuck "speaking".
           clearTimeout(this._playTimeout);
           this._playTimeout = setTimeout(() => done(), (audioBuffer.duration + 0.5) * 1000);
         },
@@ -215,11 +270,22 @@ export class Voice {
     });
   }
 
+  // Play fetched MP3 bytes, trying the reliable <audio> path first, then Web Audio. Returns the
+  // name of the method that actually played, or throws if both failed.
+  async _playNeuralBytes(buf) {
+    try { await this._playElement(buf.slice(0)); return 'audio-element'; }
+    catch (e1) {
+      console.warn('<audio> playback failed, trying Web Audio:', e1);
+      await this._playBuffer(buf);
+      return 'web-audio';
+    }
+  }
+
   async _speakNeural(text, onDone) {
     this.onState?.('speaking');
     try {
       const buf = await this._fetchTTS(text);
-      await this._playBuffer(buf);
+      await this._playNeuralBytes(buf);
       onDone?.();
     } catch (e) {
       this.lastError = String(e?.message || e);
@@ -229,31 +295,54 @@ export class Voice {
     }
   }
 
-  // Diagnostic for the "Test voice" button: speaks a fixed phrase and reports exactly what
-  // happened, so a "still can't hear it" can be pinned to server vs. device.
+  // Diagnostic for the "Test voice" button. Runs each step and returns a structured, persistent
+  // report so a "still can't hear it" can be pinned to the exact failing step rather than guessed.
   async test() {
     const text = "This is a test of SEEK's voice. If you can hear this, the voice is working.";
+    const steps = [];
     this.stopSpeaking();
-    await this._resume();
-    this._beep(); // network-free audio check: a beep now means output itself works
-    if (this.settings.engine === 'neural') {
-      try {
-        const buf = await this._fetchTTS(text);
-        await this._playBuffer(buf);
-        return { ok: true, detail: 'You should hear a beep then a voice. Heard the beep but no voice? Tell me. Heard nothing at all? Flip the side switch off silent (no orange) and turn volume up.' };
-      } catch (e) {
-        const msg = String(e?.message || e);
-        if (this.ttsSupported) { this._speakBrowser(text); return { ok: false, detail: `${msg} — using the device voice instead.` }; }
-        return { ok: false, detail: `Beep played but TTS failed: ${msg}` };
-      }
+
+    // Step 1: network-free beep through <audio>. This alone tells us if the device can make sound.
+    const beeped = await this._beep();
+    steps.push(beeped ? 'beep: played ✓' : 'beep: blocked ✗ (tap the orb first, then Test)');
+
+    if (this.settings.engine !== 'neural') {
+      if (!this.ttsSupported) return { ok: false, steps, detail: steps.join(' · ') + ' — no device speech engine; switch engine to "realistic".' };
+      this._speakBrowser(text);
+      steps.push('device voice: started');
+      return { ok: true, steps, detail: steps.join(' · ') };
     }
-    if (!this.ttsSupported) return { ok: false, detail: 'This browser has no speech engine. Switch the voice engine to "realistic" in Settings.' };
-    this._speakBrowser(text);
-    return { ok: true, detail: 'You should hear a beep then a voice. Heard nothing? Flip the side switch off silent and turn volume up.' };
+
+    // Step 2: fetch the MP3 from the server.
+    let buf;
+    try {
+      buf = await this._fetchTTS(text);
+      steps.push(`fetched ${Math.round((buf.byteLength || 0) / 1024)} KB ✓`);
+    } catch (e) {
+      steps.push(`fetch failed ✗: ${String(e?.message || e)}`);
+      if (this.ttsSupported) { this._speakBrowser(text); steps.push('using device voice instead'); }
+      return { ok: false, steps, detail: steps.join(' · ') };
+    }
+
+    // Step 3: play it, recording which method worked.
+    try {
+      const method = await this._playNeuralBytes(buf);
+      steps.push(`played via ${method} ✓`);
+      return {
+        ok: true, steps,
+        detail: steps.join(' · ') + ' — if you heard the beep but not the voice, tell me. If you heard NOTHING, the side switch must be off silent AND press volume-up WHILE it plays (iPhone media volume is separate).',
+      };
+    } catch (e) {
+      steps.push(`playback failed ✗: ${String(e?.message || e)}`);
+      if (this.ttsSupported) { this._speakBrowser(text); steps.push('using device voice instead'); }
+      return { ok: false, steps, detail: steps.join(' · ') };
+    }
   }
 
   stopSpeaking() {
+    if (this.audioEl) { try { this.audioEl.pause(); this.audioEl.currentTime = 0; } catch { /* ignore */ } }
     if (this._ttsNode) { try { this._ttsNode.stop(); } catch { /* already stopped */ } this._ttsNode = null; }
+    clearTimeout(this._playTimeout);
     cancelAnimationFrame(this._neuralRaf);
     if (this.ttsSupported && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
     this.speaking = false;
